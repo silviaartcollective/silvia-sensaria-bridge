@@ -53,7 +53,7 @@ function renderOrders(){
     const progress=o.status==='awaiting_supplier_approval'
       ? ' · Recommended: '+(o.supplier||'Available')
       : o.status==='approved_for_manual_order'?' · Approved for manual order'
-      : o.automaticRouting?.status==='manual_review'?' · Needs manual review'
+      : o.automaticRouting?.status==='manual_review'?' · Needs manual review'+((o.items||[]).length>1?' (more than one item)':'')
       : o.automaticRouting?.status==='retry'?' · Supplier retry pending'
       : candidate(o)?' · Custom candidate':' · Auto-checking supplier';
     status.textContent=(o.shipped?'Shipped / completed':'Order received')+progress;
@@ -91,8 +91,11 @@ async function openOrder(id){
   const shipped=isShipped(receipt);
   const created=receipt.create_timestamp||receipt.created_timestamp||receipt.created_at;
   const date=created?(typeof created==='number'?new Date(created*1000):new Date(created)).toLocaleString():'Date unavailable';
+  // An order held back from automatic routing says why (e.g. two items in one order).
+  const held=review.automaticRouting?.status==='manual_review'&&!shipped
+    ?' · Needs manual review: '+String(review.automaticRouting.message||'the app could not route it automatically.'):'';
   set('order-meta',date+' · '+(shipped?'Shipped / completed':'Not yet shipped')+
-    ' · '+(review.classification||'Not classified'));
+    ' · '+(review.classification||'Not classified')+held);
   // The order goes to whichever supplier its recommendation names: Sensaria by
   // CSV, Artelo through the supplier-order panel, any other by hand.
   const plan=review.regularPlan||{};
