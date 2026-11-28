@@ -17,7 +17,7 @@
 // files may be up to 50 MB; city may not contain numbers; name and address
 // lines are at most 60 characters; US zips are numeric, UK ones have letters.
 import { readOrder, saveReview, validReceiptId } from './custom-order-store.mjs';
-import { eligibleRegularReceipt } from './regular-order-routing.mjs';
+import { eligibleRegularReceipt, planItems } from './regular-order-routing.mjs';
 import { resolveProviderArtworkAsset } from './fulfillment-assets.mjs';
 import { artworkObjectExists } from './r2.mjs';
 import { createPrintShrimpOrder, validatePrintShrimpOrderPreview, getPrintShrimpOrder, PRINTSHRIMP_PRINT_SIZES, PRINTSHRIMP_PRINT_PAPER_TYPE } from './printshrimp.mjs';
@@ -54,14 +54,22 @@ function checkEligible(order, receipt, shopId) {
 // The PrintShrimp order for a receipt: { payload, issues }. Etsy shares no
 // buyer email or phone, so those are left out. PrintShrimp prints the
 // production crop as it is (its orientation is shown in the preview).
-export function buildPrintShrimpPayload({ receipt, plan, asset }) {
+export function buildPrintShrimpPayload({ receipt, plan, asset, assets = null }) {
   const issues = [];
   if (plan?.supplier !== 'printshrimp') issues.push(`The approved supplier is ${plan?.provider || plan?.supplier || 'none'}, not PrintShrimp.`);
-  if (plan?.productCode !== 'P') issues.push('PrintShrimp is only used for unframed posters (product P).');
-  const size = words(plan?.size);
-  if (!PRINTSHRIMP_PRINT_SIZES.includes(size)) issues.push(`PrintShrimp has no ${size || 'unknown'} poster size.`);
-  if (!asset?.url) issues.push('The production artwork has no download URL.');
-  if (words(asset?.orientation).toLowerCase() === 'square') issues.push('Square artwork needs manual review for PrintShrimp.');
+  // Every item of the order goes in one PrintShrimp order (shipping is charged once).
+  const items = planItems(plan), files = assets || [asset], several = items.length > 1;
+  const products = items.map((item, index) => {
+    const file = files[index] || null, name = several ? ` (${item.artworkId} ${item.size})` : '';
+    if (item.productCode !== 'P') issues.push('PrintShrimp is only used for unframed posters (product P)' + name + '.');
+    const size = words(item.size);
+    if (!PRINTSHRIMP_PRINT_SIZES.includes(size)) issues.push(`PrintShrimp has no ${size || 'unknown'} poster size${name}.`);
+    if (!file?.url) issues.push('The production artwork has no download URL' + name + '.');
+    if (words(file?.orientation).toLowerCase() === 'square') issues.push('Square artwork needs manual review for PrintShrimp' + name + '.');
+    return { type: 'Print', paper_type: PRINTSHRIMP_PRINT_PAPER_TYPE, size, quantity: Math.max(1, Number(item.quantity) || 1),
+      image: { artwork_url: file?.url || '' } };
+  });
+  if (!items.length) issues.push('The recommendation names no items.');
   const customerInfo = {
     name: words(receipt?.name), address1: words(receipt?.first_line), address2: words(receipt?.second_line),
     city: words(receipt?.city), state: words(receipt?.state), zip: words(receipt?.zip), country: words(receipt?.country_iso).toUpperCase()
@@ -78,8 +86,7 @@ export function buildPrintShrimpPayload({ receipt, plan, asset }) {
   const payload = {
     external_order_number: printShrimpReference(plan, validReceiptId(receipt?.receipt_id)),
     customerInfo: Object.fromEntries(Object.entries(customerInfo).filter(([, value]) => value)),
-    products: [{ type: 'Print', paper_type: PRINTSHRIMP_PRINT_PAPER_TYPE, size, quantity: 1,
-      image: { artwork_url: asset?.url || '' } }]
+    products
   };
   return { payload, issues };
 }
@@ -112,35 +119,41 @@ export async function previewPrintShrimpOrder(receiptId, { shopId, latestReceipt
   if (blocked) blockers.push(blocked);
   const tracking = await d.trackingRecord(id).catch(() => null);
   if (tracking?.supplier) blockers.push(`Order Tracking links this receipt to ${tracking.supplier} order ${tracking.supplierOrderId}; it was fulfilled elsewhere.`);
-  let asset = null;
-  if (plan) {
+  // Each item's production artwork (one for a one-item order).
+  const items = plan ? planItems(plan) : [], several = items.length > 1;
+  const assets = [];
+  for (const item of items) {
+    const label = several ? ` (${item.artworkId} ${item.size})` : '';
+    let asset = null;
     try {
-      asset = await d.resolveAsset({ artworkId: plan.artworkId, size: plan.size });
-      if (asset.key !== plan.assetKey) blockers.push('The production artwork changed after approval. Prepare and approve again.');
-      if (!(await d.artworkExists(asset.key))) blockers.push('The production artwork is missing from R2.');
-    } catch (error) { blockers.push(error.message); }
+      asset = await d.resolveAsset({ artworkId: item.artworkId, size: item.size });
+      if (asset.key !== item.assetKey) blockers.push('The production artwork changed after approval' + label + '. Prepare and approve again.');
+      if (!(await d.artworkExists(asset.key))) blockers.push('The production artwork is missing from R2' + label + '.');
+    } catch (error) { blockers.push(error.message + label); }
+    // PrintShrimp takes artwork files up to 50 MB. A larger ratio crop is replaced
+    // by the exact-size crop (300 dpi for this size), queued on the PC if it is not made yet.
+    if (asset) {
+      try {
+        const bytes = Number((await d.objectInfo(asset.key))?.size || 0);
+        asset = { ...asset, sizeBytes: bytes || null };
+        if (bytes > PRINTSHRIMP_MAX_ARTWORK_BYTES) {
+          const smaller = await d.smallerArtwork(item.artworkId, item.size);
+          if (smaller?.url && Number(smaller.sizeBytes || 0) <= PRINTSHRIMP_MAX_ARTWORK_BYTES) asset = { ...smaller, replacedLargeCrop: asset.key };
+          else blockers.push(`The ${asset.ratio} crop${label} is ${(bytes / 1048576).toFixed(0)} MB and PrintShrimp accepts up to 50 MB. ` +
+            (smaller?.message || 'Make a ' + item.size + ' crop (Listings → Add a size, or Custom Size Lookup) and preview again.'));
+        }
+      } catch (error) { blockers.push('The production artwork size could not be checked' + label + ': ' + (error?.message || error)); }
+    }
+    // PrintShrimp checks the artwork link with HEAD first; a GET-signed R2 link
+    // answers that with 403, so the app's own expiring link is sent instead.
+    if (asset?.key && d.publicArtworkUrl) {
+      try { asset = { ...asset, url: d.publicArtworkUrl(asset.key) }; }
+      catch (error) { blockers.push('The artwork link for PrintShrimp could not be made' + label + ': ' + (error?.message || error)); }
+    }
+    assets.push(asset);
   }
-  // PrintShrimp takes artwork files up to 50 MB. A larger ratio crop is replaced
-  // by the exact-size crop (300 dpi for this size), queued on the PC if it is not made yet.
-  if (asset && plan) {
-    try {
-      const bytes = Number((await d.objectInfo(asset.key))?.size || 0);
-      asset = { ...asset, sizeBytes: bytes || null };
-      if (bytes > PRINTSHRIMP_MAX_ARTWORK_BYTES) {
-        const smaller = await d.smallerArtwork(plan.artworkId, plan.size);
-        if (smaller?.url && Number(smaller.sizeBytes || 0) <= PRINTSHRIMP_MAX_ARTWORK_BYTES) asset = { ...smaller, replacedLargeCrop: asset.key };
-        else blockers.push(`The ${asset.ratio} crop is ${(bytes / 1048576).toFixed(0)} MB and PrintShrimp accepts up to 50 MB. ` +
-          (smaller?.message || 'Make a ' + plan.size + ' crop (Listings → Add a size, or Custom Size Lookup) and preview again.'));
-      }
-    } catch (error) { blockers.push('The production artwork size could not be checked: ' + (error?.message || error)); }
-  }
-  // PrintShrimp checks the artwork link with HEAD first; a GET-signed R2 link
-  // answers that with 403, so the app's own expiring link is sent instead.
-  if (asset?.key && d.publicArtworkUrl) {
-    try { asset = { ...asset, url: d.publicArtworkUrl(asset.key) }; }
-    catch (error) { blockers.push('The artwork link for PrintShrimp could not be made: ' + (error?.message || error)); }
-  }
-  const { payload, issues } = plan ? buildPrintShrimpPayload({ receipt, plan, asset }) : { payload: null, issues: [] };
+  const asset = assets[0] || null;
+  const { payload, issues } = plan ? buildPrintShrimpPayload({ receipt, plan, assets }) : { payload: null, issues: [] };
   blockers.push(...issues);
   // PrintShrimp's live price for this exact order, against the approved quote.
   let price = null;
@@ -149,7 +162,9 @@ export async function previewPrintShrimpOrder(receiptId, { shopId, latestReceipt
       const check = await d.priceCheck(payload);
       const row = check?.checks?.[0] || {};
       const currency = words(row.currency || check?.currency).toUpperCase();
-      const total = Number(row.livePrice) + Number(row.liveShipping);
+      // The whole basket: every item's price, shipping charged once per order.
+      const basket = Number(check?.multiItem?.quotedOrderTotalBeforeAnyPublishedBulkDiscount);
+      const total = Number.isFinite(basket) && basket > 0 ? basket : Number(row.livePrice) + Number(row.liveShipping);
       const rate = currency === 'USD' ? 1 : Number(plan?.quoteDetails?.gbpToUsd);
       const totalUsd = Number.isFinite(total) && rate > 0 && (currency === 'USD' || currency === 'GBP') ? total * rate : null;
       price = { product: Number(row.livePrice), shipping: Number(row.liveShipping), total, currency, totalUsd };
@@ -162,10 +177,11 @@ export async function previewPrintShrimpOrder(receiptId, { shopId, latestReceipt
   if (!settings.masterEnabled) switches.push('FULFILLMENT_LIVE_SUBMISSION_ENABLED is not true');
   if (!settings.printShrimpEnabled) switches.push('PRINTSHRIMP_FULFILLMENT_ENABLED is not true');
   if (!settings.allReceipts && !settings.allowedReceipts.has(id)) switches.push(`receipt ${id} is not in SUPPLIER_SUBMISSION_ALLOWED_RECEIPTS (or set it to all)`);
-  const visible = payload ? { ...payload, products: payload.products.map(p => ({ ...p, image: { artwork_url: '(private link to ' + (asset?.key || '') + ')' } })) } : null;
+  const visible = payload ? { ...payload, products: payload.products.map((p, index) => ({ ...p, image: { artwork_url: '(private link to ' + (assets[index]?.key || '') + ')' } })) } : null;
   return { receiptId: id, supplier: 'printshrimp', ready: !blockers.length && !switches.length, blockers, switches, payload: visible,
     artwork: asset ? { key: asset.key, width: asset.width, height: asset.height, orientation: asset.orientation, ratio: asset.ratio,
       sizeBytes: asset.sizeBytes ?? null, replacedLargeCrop: asset.replacedLargeCrop || null } : null,
+    artworks: assets.map(a => a ? { key: a.key, width: a.width, height: a.height, orientation: a.orientation, ratio: a.ratio, sizeBytes: a.sizeBytes ?? null } : null),
     expectedCost: { approvedQuoteUsd: plan?.quotedTotalUsd ?? null, approvedModeledUsd: plan?.modeledLandedUsd ?? null, printShrimpPriceCheck: price },
     submission: ledger, confirmation: printShrimpConfirmation(id), _payload: payload, _planSignature: plan?.signature || null };
 }

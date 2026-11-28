@@ -10,7 +10,7 @@
 // which is never retried until it is verified with Artelo.
 import { readOrder, saveReview, validReceiptId } from './custom-order-store.mjs';
 import { getJsonObject, putJsonObject, isMissingR2Object } from './r2.mjs';
-import { eligibleRegularReceipt, parseFulfillmentSku } from './regular-order-routing.mjs';
+import { eligibleRegularReceipt, parseFulfillmentSku, planItems } from './regular-order-routing.mjs';
 import { resolveProviderArtworkAsset } from './fulfillment-assets.mjs';
 import { artworkObjectExists } from './r2.mjs';
 import { createArteloOrder, getArteloOrder, validateArteloOrderPriceCheck, apiSizeFromLabel } from './artelo.mjs';
@@ -56,37 +56,24 @@ const orientationFor = orientation => ({ portrait: 'Vertical', landscape: 'Horiz
 // The Artelo order for a receipt, from its Etsy receipt, approved plan and
 // production artwork: { payload, issues }. Unframed Matte Poster is the only
 // Artelo product the comparison quotes (IndividualArtPrint, MattePoster).
-export function buildArteloPayload({ receipt, plan, asset, prefix = 'SAC' }) {
+export function buildArteloPayload({ receipt, plan, asset, assets = null, prefix = 'SAC' }) {
   const issues = [];
-  const transaction = (receipt?.transactions || [])[0] || {};
+  const transactions = receipt?.transactions || [];
   if (plan?.supplier !== 'artelo') issues.push(`The approved supplier is ${plan?.supplier || 'none'}, not Artelo.`);
-  if (plan?.productCode !== 'P') issues.push('Artelo is only quoted for unframed posters (product P).');
-  const size = apiSizeFromLabel(plan?.size);
-  if (!size) issues.push(`No Artelo size for ${plan?.size}.`);
-  const orientation = orientationFor(asset?.orientation);
-  if (!orientation) issues.push(`Artwork orientation "${asset?.orientation || 'unknown'}" has no Artelo equivalent (square artwork needs manual review).`);
-  if (!asset?.url) issues.push('The production artwork has no download URL.');
-  // The ISO 3166 code goes in both country and countryCode: Artelo's order
-  // validation requires country (a code); its address object reads countryCode.
-  const countryCode = words(receipt?.country_iso).toUpperCase();
-  const address = { name: words(receipt?.name), street1: words(receipt?.first_line), street2: words(receipt?.second_line),
-    city: words(receipt?.city), state: words(receipt?.state), zipcode: words(receipt?.zip), country: countryCode, countryCode };
-  for (const [field, label] of [['name', 'name'], ['street1', 'street'], ['city', 'city'], ['zipcode', 'postal code'], ['countryCode', 'country']])
-    if (!address[field]) issues.push(`The Etsy shipping address has no ${label}.`);
-  // Artelo's order API requires a state/region; Etsy omits it for some countries.
-  if (!address.state) issues.push('Artelo requires a state/region and the Etsy address has none; enter it with Artelo support or in its dashboard.');
-  const unitPrice = money(transaction.price);
-  const total = money(receipt?.grandtotal) ?? money(receipt?.total_price);
-  const created = receipt?.create_timestamp || receipt?.created_timestamp;
-  const payload = {
-    orderId: `${prefix}-${validReceiptId(receipt?.receipt_id)}`,
-    channelName: 'Etsy',
-    createdAt: created ? new Date(Number(created) * 1000).toISOString() : new Date().toISOString(),
-    currency: words(receipt?.grandtotal?.currency_code || receipt?.total_price?.currency_code || 'USD').toUpperCase(),
-    // Etsy shares no buyer phone or email; empty fields are left out.
-    customerAddress: Object.fromEntries(Object.entries(address).filter(([, value]) => value)),
-    items: [{
-      orderItemId: words(transaction.transaction_id) || '1',
+  // Every item of the order goes in one Artelo order.
+  const planned = planItems(plan), files = assets || [asset], several = planned.length > 1;
+  if (!planned.length) issues.push('The recommendation names no items.');
+  const items = planned.map((item, index) => {
+    const file = files[index] || null, name = several ? ` (${item.artworkId} ${item.size})` : '';
+    if (item.productCode !== 'P') issues.push('Artelo is only quoted for unframed posters (product P)' + name + '.');
+    const size = apiSizeFromLabel(item.size);
+    if (!size) issues.push(`No Artelo size for ${item.size}${name}.`);
+    const orientation = orientationFor(file?.orientation);
+    if (!orientation) issues.push(`Artwork orientation "${file?.orientation || 'unknown'}" has no Artelo equivalent (square artwork needs manual review)${name}.`);
+    if (!file?.url) issues.push('The production artwork has no download URL' + name + '.');
+    const transaction = transactions.find(t => words(t.sku).toUpperCase() === words(item.sku).toUpperCase()) || transactions[index] || {};
+    return {
+      orderItemId: words(transaction.transaction_id) || String(index + 1),
       // In an order the frame is chosen by frameColor, which Artelo requires
       // (null is refused): Unframed for a print with no frame. NaturalOak was
       // priced as a framed print ($11.87 + $6.37 for 8x10, against $4.06 +
@@ -97,12 +84,32 @@ export function buildArteloPayload({ receipt, plan, asset, prefix = 'SAC' }) {
         includeFramingService: false, includeHangingPins: false, includeMats: false,
         paperType: 'MattePoster', orientation: orientation || null, size: size || '',
         canvasDesignedFor: null, canvasBorderStyle: null,
-        designs: asset?.url ? [{ fitOptions: { canvas: 'Paper', style: 'Outside' }, sourceImage: { url: asset.url } }] : []
+        designs: file?.url ? [{ fitOptions: { canvas: 'Paper', style: 'Outside' }, sourceImage: { url: file.url } }] : []
       },
-      quantity: 1,
-      unitPrice: unitPrice ?? 0
-    }],
-    total: total ?? unitPrice ?? 0,
+      quantity: Math.max(1, Number(item.quantity) || 1),
+      unitPrice: money(transaction.price) ?? 0
+    };
+  });
+  // The ISO 3166 code goes in both country and countryCode: Artelo's order
+  // validation requires country (a code); its address object reads countryCode.
+  const countryCode = words(receipt?.country_iso).toUpperCase();
+  const address = { name: words(receipt?.name), street1: words(receipt?.first_line), street2: words(receipt?.second_line),
+    city: words(receipt?.city), state: words(receipt?.state), zipcode: words(receipt?.zip), country: countryCode, countryCode };
+  for (const [field, label] of [['name', 'name'], ['street1', 'street'], ['city', 'city'], ['zipcode', 'postal code'], ['countryCode', 'country']])
+    if (!address[field]) issues.push(`The Etsy shipping address has no ${label}.`);
+  // Artelo's order API requires a state/region; Etsy omits it for some countries.
+  if (!address.state) issues.push('Artelo requires a state/region and the Etsy address has none; enter it with Artelo support or in its dashboard.');
+  const total = money(receipt?.grandtotal) ?? money(receipt?.total_price);
+  const created = receipt?.create_timestamp || receipt?.created_timestamp;
+  const payload = {
+    orderId: `${prefix}-${validReceiptId(receipt?.receipt_id)}`,
+    channelName: 'Etsy',
+    createdAt: created ? new Date(Number(created) * 1000).toISOString() : new Date().toISOString(),
+    currency: words(receipt?.grandtotal?.currency_code || receipt?.total_price?.currency_code || 'USD').toUpperCase(),
+    // Etsy shares no buyer phone or email; empty fields are left out.
+    customerAddress: Object.fromEntries(Object.entries(address).filter(([, value]) => value)),
+    items,
+    total: total ?? items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0),
     isTestOrder: false
   };
   return { payload, issues };
@@ -200,15 +207,20 @@ export async function previewArteloOrder(receiptId, { shopId, prefix = 'SAC', la
   if (blocked) blockers.push(blocked);
   const tracking = await d.trackingRecord(id).catch(() => null);
   if (tracking?.supplier) blockers.push(`Order Tracking links this receipt to ${tracking.supplier} order ${tracking.supplierOrderId}; it was fulfilled elsewhere.`);
-  let asset = null;
-  if (plan) {
+  // Each item's production artwork (one for a one-item order).
+  const planned = plan ? planItems(plan) : [], assets = [];
+  for (const item of planned) {
+    const label = planned.length > 1 ? ` (${item.artworkId} ${item.size})` : '';
+    let file = null;
     try {
-      asset = await d.resolveAsset({ artworkId: plan.artworkId, size: plan.size });
-      if (asset.key !== plan.assetKey) blockers.push('The production artwork changed after approval. Prepare and approve again.');
-      if (!(await d.artworkExists(asset.key))) blockers.push('The production artwork is missing from R2.');
-    } catch (error) { blockers.push(error.message); }
+      file = await d.resolveAsset({ artworkId: item.artworkId, size: item.size });
+      if (file.key !== item.assetKey) blockers.push('The production artwork changed after approval' + label + '. Prepare and approve again.');
+      if (!(await d.artworkExists(file.key))) blockers.push('The production artwork is missing from R2' + label + '.');
+    } catch (error) { blockers.push(error.message + label); }
+    assets.push(file);
   }
-  const { payload, issues } = plan ? buildArteloPayload({ receipt, plan, asset, prefix }) : { payload: null, issues: [] };
+  const asset = assets[0] || null;
+  const { payload, issues } = plan ? buildArteloPayload({ receipt, plan, assets, prefix }) : { payload: null, issues: [] };
   blockers.push(...issues);
   // Artelo prices the exact product; a price far from the approved quote means
   // the order would be for something else (a framed print, another size).
@@ -216,7 +228,10 @@ export async function previewArteloOrder(receiptId, { shopId, prefix = 'SAC', la
   if (payload && !issues.length) {
     try {
       price = await d.priceCheck(payload);
-      const quotedProduct = Number(plan?.quoteDetails?.productionCost ?? (plan.quotedTotalUsd - (plan.shippingUsd ?? 0)));
+      // A combined order: every item's quoted product cost (its quote less its shipping).
+      const quotedProduct = planned.length > 1 || Number(planned[0]?.quantity) > 1
+        ? planned.reduce((sum, item) => sum + (Number(item.quotedTotalUsd) - Number(item.shippingUsd ?? 0)) * Number(item.quantity || 1), 0)
+        : Number(plan?.quoteDetails?.productionCost ?? (plan.quotedTotalUsd - (plan.shippingUsd ?? 0)));
       if (price?.total == null) blockers.push('Artelo returned no total for this order.');
       else if (Number.isFinite(quotedProduct) && price.productionCost != null && Math.abs(price.productionCost - quotedProduct) > Math.max(2, quotedProduct * 0.15))
         blockers.push(`Artelo prices this product at $${price.productionCost.toFixed(2)}, not the approved $${quotedProduct.toFixed(2)}: check the product before submitting.`);
@@ -231,8 +246,8 @@ export async function previewArteloOrder(receiptId, { shopId, prefix = 'SAC', la
   if (!settings.arteloEnabled) switches.push('ARTELO_FULFILLMENT_ENABLED is not true');
   if (automatic) { if (!settings.autoEnabled) switches.push('ARTELO_AUTO_SUBMIT_ENABLED is not true'); }
   else if (!receiptAllowed(settings, id)) switches.push(`receipt ${id} is not in SUPPLIER_SUBMISSION_ALLOWED_RECEIPTS (or set it to all)`);
-  const visible = payload ? { ...payload, items: payload.items.map(item => ({ ...item, productInfo: { ...item.productInfo,
-    designs: item.productInfo.designs.map(() => ({ sourceImage: { url: '(signed R2 link to ' + (asset?.key || '') + ')' } })) } })) } : null;
+  const visible = payload ? { ...payload, items: payload.items.map((item, index) => ({ ...item, productInfo: { ...item.productInfo,
+    designs: item.productInfo.designs.map(() => ({ sourceImage: { url: '(signed R2 link to ' + (assets[index]?.key || '') + ')' } })) } })) } : null;
   return { receiptId: id, ready: !blockers.length && !switches.length, blockers, switches, payload: visible,
     artwork: asset ? { key: asset.key, width: asset.width, height: asset.height, orientation: asset.orientation, ratio: asset.ratio } : null,
     expectedCost: { approvedQuoteUsd: plan?.quotedTotalUsd ?? null, approvedModeledUsd: plan?.modeledLandedUsd ?? null,

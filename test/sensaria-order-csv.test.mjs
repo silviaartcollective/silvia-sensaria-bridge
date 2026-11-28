@@ -60,7 +60,7 @@ test('rejects wrong supplier, unpaid/canceled/shipped, wrong shop and changed or
  expectReject(order,{...receipt,shop_id:321},/authorized shop/);
  expectReject(order,{...receipt,zip:'00000'},/changed/);
  expectReject(order,{...receipt,transactions:[{quantity:1,sku:'SAC0008-FC-4060-BLK'}]},/changed/);
- expectReject(order,{...receipt,transactions:[{quantity:2,sku:'SAC0007-FC-4060-BLK'}]},/one-item/);
+ expectReject(order,{...receipt,transactions:[{quantity:2,sku:'SAC0007-FC-4060-BLK'}]},/purchase details changed/);
  order.review.approval={supplierOrderSubmitted:true};
  expectReject(order,receipt,/already submitted/);
 });
