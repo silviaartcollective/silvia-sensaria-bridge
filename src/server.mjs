@@ -94,7 +94,7 @@ import { lookupCustomSize } from './custom-size-lookup.mjs';
 import { renderCustomOrdersPage } from './custom-orders-page.mjs';
 import { renderOrdersPage } from './orders-page.mjs';
 import { renderFulfillmentReviewPage } from './fulfillment-review-page.mjs';
-import { prepareRegularRoute, approveRegularRoute } from './regular-order-routing.mjs';
+import { prepareRegularRoute, approveRegularRoute, planItems } from './regular-order-routing.mjs';
 import { listOrders, readOrder, recordImportedReceipt, optionalJson, reviewKey } from './custom-order-store.mjs';
 import { automaticallyPrepareReceipt, selectAutomaticCandidates } from './auto-fulfillment.mjs';
 import { classify, quote, savePlan, approve, markOrdered } from './custom-order-workflow.mjs';
@@ -4794,19 +4794,24 @@ const server = http.createServer(async (req, res) => {
         stage('Verifying Sensaria recommendation and artwork source');
         const order=await readOrder(id);
         const {plan}=validateSensariaCsvOrder(order,latest,shopId);
-        const artwork=await resolveProviderArtworkAsset({artworkId:plan.artworkId,size:plan.size});
-        if(artwork.key!==plan.assetKey || !(await artworkObjectExists(artwork.key)))
-          throw Error('Artwork crop changed or is missing in R2. Refresh the supplier recommendation.');
+        // Every item's crop, as approved (one row per item in the CSV).
+        const items=planItems(plan);
+        for(const item of items){
+          const artwork=await resolveProviderArtworkAsset({artworkId:item.artworkId,size:item.size});
+          if(artwork.key!==item.assetKey || !(await artworkObjectExists(artwork.key)))
+            throw Error('Artwork crop'+(items.length>1?' of '+item.artworkId:'')+' changed or is missing in R2. Refresh the supplier recommendation.');
+        }
         stage('Linking the verified R2 production crop for Sensaria');
         const exported=await etsyReceiptToSensariaCsvFromR2(latest,{
           useProductionCrop:true,productionUrlExpiresIn:7*24*60*60,
           onProgress:stage
         });
-        if(exported.rows.length!==1 || !exported.sources[0]?.productionCrop ||
-           exported.sources[0]?.cropKey!==plan.assetKey ||
-           Math.max(exported.sources[0]?.width||0,exported.sources[0]?.height||0)>17500 ||
-           !exported.rows[0]?.['Product Code'] || !exported.rows[0]?.URL)
-          throw Error('Sensaria GO CSV needs the verified R2 production crop and a valid product code.');
+        if(exported.rows.length!==items.length || items.some((item,index)=>{
+             const source=exported.sources[index],row=exported.rows[index];
+             return !source?.productionCrop||source.cropKey!==item.assetKey||Math.max(source.width||0,source.height||0)>17500||
+               !row?.['Product Code']||!row?.URL;
+           }))
+          throw Error('Sensaria GO CSV needs the verified R2 production crop and a valid product code for every item.');
         stage('Finalizing verified CSV download');
         return exported.csv;
       });

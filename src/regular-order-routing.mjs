@@ -11,6 +11,18 @@ const PRODUCTS=JSON.parse(readFileSync(new URL('../config/products.json',import.
 const SIZES=[...new Set(Object.keys(PRODUCTS).map(key=>key.split('|')[1]))];
 const FRAME={NAT:'Natural',BRN:'Brown',BLK:'Black',WHT:'White'};
 const money=n=>Math.round((n+Number.EPSILON)*100)/100;
+const MAX_ORDER_LINES=10,MAX_LINE_QUANTITY=10;
+// Suppliers that charge shipping once per order (only the first item pays it):
+// a combined order costs every item's price plus one shipping charge.
+export const SHIPPING_PER_ORDER=new Set(['printshrimp']);
+// A plan's items: every purchased item with its quantity and production crop.
+// Plans made before combined orders name one item at the top level.
+export function planItems(plan){
+ if(Array.isArray(plan?.items)&&plan.items.length)return plan.items;
+ return plan?.sku||plan?.artworkId?[{sku:plan.sku||'',artworkId:plan.artworkId,productCode:plan.productCode,size:plan.size,frame:plan.frame||'',quantity:1,
+  assetKey:plan.assetKey,assetRatio:plan.assetRatio,assetWidth:plan.assetWidth,assetHeight:plan.assetHeight}]:[];
+}
+const itemsKey=items=>items.map(i=>String(i.sku)+'x'+Number(i.quantity||1)).join(',');
 const words=v=>String(v??'').trim();
 export function shippingAddressDigest(receipt) {
  const fields=['name','first_line','second_line','city','state','zip','country_iso'];
@@ -50,15 +62,20 @@ export function eligibleRegularReceipt(order,expectedShopId) {
   if(order?.review?.approval?.supplierOrderSubmitted || order?.review?.supplierOrderId)
     throw new Error('Supplier order already recorded for this receipt.');
   const transactions=Array.isArray(receipt.transactions)?receipt.transactions:[];
-  if(transactions.length!==1||Number(transactions[0].quantity)!==1)
-    throw new Error('One purchased item with quantity one is required for safe routing; review bundles and multi-item orders manually.');
+  // Several items go to one supplier as one combined order (one parcel).
+  if(!transactions.length)throw new Error('This receipt has no purchased items.');
+  if(transactions.length>MAX_ORDER_LINES)
+    throw new Error('More than '+MAX_ORDER_LINES+' different items in one order; review this order manually.');
+  const quantities=transactions.map(t=>Number(t.quantity));
+  if(quantities.some(q=>!Number.isSafeInteger(q)||q<1||q>MAX_LINE_QUANTITY))
+    throw new Error('Each item needs a quantity of 1 to '+MAX_LINE_QUANTITY+' for safe routing; review this order manually.');
   const countryCode=words(receipt.country_iso).toUpperCase();
   if(!/^[A-Z]{2}$/.test(countryCode))
     throw new Error('Etsy shipping country is missing or invalid. Verify the destination before quoting.');
   const addressDigest=shippingAddressDigest(receipt);
-  const item=parseFulfillmentSku(transactions[0].sku);
-  return {receiptId:validReceiptId(receipt.receipt_id||receipt.id),countryCode,item,
-    buyer:words(receipt.name)||'Etsy buyer',quantity:1,addressDigest,sourceListingId:transactions[0].listing_id||null};
+  const items=transactions.map((t,index)=>({...parseFulfillmentSku(t.sku),quantity:quantities[index],listingId:t.listing_id||null}));
+  return {receiptId:validReceiptId(receipt.receipt_id||receipt.id),countryCode,item:items[0],items,
+    buyer:words(receipt.name)||'Etsy buyer',quantity:quantities.reduce((a,b)=>a+b,0),addressDigest,sourceListingId:transactions[0].listing_id||null};
 }
 export function rankEligibleOffers(lookup) {
  const choices=Object.entries(lookup?.suppliers||{}).flatMap(([key,v])=>{
@@ -76,29 +93,65 @@ export function quoteSignature(plan) {
   receiptId:plan.receiptId,shopId:plan.shopId,sku:plan.sku,
   countryCode:plan.countryCode,addressDigest:plan.addressDigest,artworkId:plan.artworkId,assetKey:plan.assetKey,
   supplier:plan.supplier,cost:plan.quotedTotalUsd,modeled:plan.modeledLandedUsd,
-  generatedAt:plan.generatedAt
+  generatedAt:plan.generatedAt,
+  // Combined orders sign every item; a one-item plan signs as it always did.
+  ...(Array.isArray(plan.items)&&plan.items.length>1?{items:plan.items.map(i=>[i.sku,i.quantity,i.assetKey])}:{})
  })).digest('hex');
+}
+// The suppliers that can make every item, with the combined order's cost:
+// item costs added up, except that a supplier charging shipping once per order
+// (PrintShrimp) pays one shipping charge for the whole order.
+export function combineOffers(lines){
+ const byLine=lines.map(line=>new Map(rankEligibleOffers(line.live).map(offer=>[offer.supplier,offer])));
+ const offers=[];
+ for(const [supplier,first] of byLine[0]){
+   if(!byLine.every(map=>map.has(supplier)))continue;
+   const parts=byLine.map((map,index)=>({offer:map.get(supplier),quantity:Number(lines[index].quantity||1)}));
+   let quote=parts.reduce((sum,{offer,quantity})=>sum+offer.quotedTotalUsd*quantity,0);
+   let modeled=parts.reduce((sum,{offer,quantity})=>sum+offer.modeledLandedUsd*quantity,0);
+   const ships=parts.map(({offer})=>Number(offer.shippingUsd));
+   let shippingScope='per-item';
+   if(SHIPPING_PER_ORDER.has(supplier)&&ships.every(n=>Number.isFinite(n)&&n>=0)){
+     const paid=parts.reduce((sum,{quantity},index)=>sum+ships[index]*quantity,0),once=ships[0];
+     quote-=paid-once;modeled-=paid-once;shippingScope='once-per-order';
+   }
+   offers.push({...first,quotedTotalUsd:money(quote),modeledLandedUsd:money(modeled),shippingScope,
+     itemQuotes:parts.map(({offer,quantity})=>({quotedTotalUsd:offer.quotedTotalUsd,shippingUsd:offer.shippingUsd,quantity}))});
+ }
+ return offers.sort((a,b)=>a.modeledLandedUsd-b.modeledLandedUsd);
 }
 export async function prepareRegularRoute(receiptId,shopId){
  const order=await readOrder(receiptId);
- const {item,countryCode,buyer,addressDigest,sourceListingId}=eligibleRegularReceipt(order,shopId);
- const asset=await resolveProviderArtworkAsset({artworkId:item.artworkId,size:item.size});
- if(!(await artworkObjectExists(asset.key)))
-   throw new Error('Artwork crop is marked ready but the image is missing from R2.');
- const live=await lookupCustomSize({
-   countryCode,productCode:item.productCode,width:item.width,height:item.height,
-   frame:item.frame,shippingMode:'included'
- });
- const eligible=rankEligibleOffers(live);
- if(!eligible.length)throw new Error('No supplier returned a complete eligible production + shipping quote. Review manually.');
+ const {item,items,countryCode,buyer,addressDigest,sourceListingId}=eligibleRegularReceipt(order,shopId);
+ // Every item's production crop and live quotes.
+ const lines=[];
+ for(const it of items){
+   const asset=await resolveProviderArtworkAsset({artworkId:it.artworkId,size:it.size});
+   if(!(await artworkObjectExists(asset.key)))
+     throw new Error('Artwork crop'+(items.length>1?' of '+it.artworkId+' '+it.size:'')+' is marked ready but the image is missing from R2.');
+   const live=await lookupCustomSize({
+     countryCode,productCode:it.productCode,width:it.width,height:it.height,
+     frame:it.frame,shippingMode:'included'
+   });
+   lines.push({item:it,asset,live,quantity:it.quantity});
+ }
+ const asset=lines[0].asset;
+ const eligible=lines.length===1&&lines[0].quantity===1?rankEligibleOffers(lines[0].live):combineOffers(lines);
+ if(!eligible.length)throw new Error(lines.length>1
+   ?'No supplier can make every item in this order with a complete production + shipping quote. Review manually.'
+   :'No supplier returned a complete eligible production + shipping quote. Review manually.');
  const winner=eligible[0],generatedAt=new Date().toISOString();
  const plan={
   version:1,receiptId:validReceiptId(receiptId),shopId:String(shopId),
   buyer,sourceListingId,addressDigest,sku:item.sku,artworkId:item.artworkId,
   productCode:item.productCode,size:item.size,frame:item.frame,countryCode,
   assetKey:asset.key,assetRatio:asset.ratio,assetWidth:asset.width,assetHeight:asset.height,
+  items:lines.map(({item:it,asset:a,quantity},index)=>({sku:it.sku,artworkId:it.artworkId,productCode:it.productCode,size:it.size,
+    frame:it.frame||'',quantity,assetKey:a.key,assetRatio:a.ratio,assetWidth:a.width,assetHeight:a.height,
+    ...(winner.itemQuotes?{quotedTotalUsd:winner.itemQuotes[index].quotedTotalUsd,shippingUsd:winner.itemQuotes[index].shippingUsd??null}:{})})),
   supplier:winner.supplier,provider:winner.provider,quotedTotalUsd:winner.quotedTotalUsd,
   modeledLandedUsd:winner.modeledLandedUsd,shippingUsd:winner.shippingUsd,
+  ...(winner.shippingScope?{shippingScope:winner.shippingScope}:{}),
   alternatives:eligible.map(v=>({supplier:v.supplier,provider:v.provider,
     quotedTotalUsd:v.quotedTotalUsd,modeledLandedUsd:v.modeledLandedUsd})),
   quoteBasis:winner.basis,quoteDetails:winner.quoteDetails,
@@ -121,7 +174,7 @@ export async function approveRegularRoute(receiptId,shopId,input){
  if(plan.signature!==quoteSignature(plan))
    throw new Error('Stored supplier recommendation was modified. Rebuild the quote.');
  if(plan.shopId!==String(shopId)||plan.receiptId!==validReceiptId(receiptId) ||
-  plan.sku!==current.item.sku||plan.countryCode!==current.countryCode||
+  itemsKey(planItems(plan))!==itemsKey(current.items)||plan.countryCode!==current.countryCode||
   plan.addressDigest!==current.addressDigest)
    throw new Error('The Etsy order changed since preparation. Rebuild the quote.');
  if(Date.now()>Date.parse(plan.expiresAt)||!Number.isFinite(Date.parse(plan.expiresAt)))
@@ -130,9 +183,11 @@ export async function approveRegularRoute(receiptId,shopId,input){
     input?.addressVerified!==true||input?.artworkVerified!==true||
     input?.variantVerified!==true||input?.priceVerified!==true)
    throw new Error('Verify Etsy address, artwork/crop, supplier variant and quoted total.');
- const currentAsset=await resolveProviderArtworkAsset({artworkId:plan.artworkId,size:plan.size});
- if(currentAsset.key!==plan.assetKey||!(await artworkObjectExists(plan.assetKey)))
-   throw new Error('The fulfillment artwork has changed or disappeared. Rebuild the quote.');
+ for(const it of planItems(plan)){
+   const currentAsset=await resolveProviderArtworkAsset({artworkId:it.artworkId,size:it.size});
+   if(currentAsset.key!==it.assetKey||!(await artworkObjectExists(it.assetKey)))
+     throw new Error('The fulfillment artwork'+(planItems(plan).length>1?' of '+it.artworkId:'')+' has changed or disappeared. Rebuild the quote.');
+ }
  const now=new Date().toISOString();
  const approved={...review,status:'approved_for_manual_order',
    updatedAt:now,approval:{approvedAt:now,method:'review_only',

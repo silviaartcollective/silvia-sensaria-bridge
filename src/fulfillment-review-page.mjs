@@ -59,7 +59,12 @@ function show(p){
  plan=p;$('details').hidden=!p;if(!p)return;
  const box=$('plan');box.replaceChildren();
  const headline=document.createElement('p');
- headline.textContent='Artwork '+p.artworkId+' · '+p.sku+' · '+p.countryCode+' · '+p.size+' in'+(p.frame?' · '+p.frame:'');
+ const items=Array.isArray(p.items)&&p.items.length?p.items:[p];
+ // A combined order: every item goes to one supplier in one parcel.
+ headline.textContent=items.length>1||Number(items[0].quantity||1)>1
+  ?'Combined order to '+p.countryCode+' · '+items.map(i=>(Number(i.quantity||1)>1?i.quantity+' × ':'')+i.artworkId+' '+i.size+' in'+(i.frame?' '+i.frame:'')+' ('+i.sku+')').join(' + ')+
+   ' · one supplier order, one parcel'+(p.shippingScope==='once-per-order'?' · shipping charged once for the whole order':'')
+  :'Artwork '+p.artworkId+' · '+p.sku+' · '+p.countryCode+' · '+p.size+' in'+(p.frame?' · '+p.frame:'');
  const note=document.createElement('p');
  note.textContent='Lowest modeled eligible cost: '+p.provider+' ($'+p.modeledLandedUsd.toFixed(2)+' USD) · Quote $'+p.quotedTotalUsd.toFixed(2)+' USD.';
  const freshness=document.createElement('p');
