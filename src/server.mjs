@@ -4737,7 +4737,16 @@ const server = http.createServer(async (req, res) => {
       if(AUTO_REVIEW_ENABLED && !autoReviewPolling &&
          (!lastAutoReviewPoll || Date.now()-Date.parse(lastAutoReviewPoll)>120000))
         void reconcileNewEtsyPaidOrders();
-      return sendJson(res,200,{ok:true,...(await listOrders())});
+      const data=await listOrders();
+      // Every order names its supplier: the recommendation, else where it was
+      // sent (the submission record) or linked (Order Tracking).
+      const ledger=ledgerStore(),unknown=data.orders.filter(o=>!o.error&&!o.supplier);
+      for(let i=0;i<unknown.length;i+=8)await Promise.all(unknown.slice(i,i+8).map(async o=>{
+        const [record,tracking]=await Promise.all([ledger.read(o.receiptId).catch(()=>null),readTrackingRecord(o.receiptId).catch(()=>null)]);
+        const supplier=record?.provider||tracking?.supplier||'';
+        if(supplier){o.supplier=supplier;o.supplierSource=record?.provider?'submitted':'tracking';}
+      }));
+      return sendJson(res,200,{ok:true,...data});
     }
     catch (error) { return sendJson(res, 500, { ok: false, error: String(error.message || error) }); }
   }

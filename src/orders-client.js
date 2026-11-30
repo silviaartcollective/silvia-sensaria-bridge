@@ -37,6 +37,33 @@ function pickOrders(){
       .some(v=>text(v).toLowerCase().includes(query));
   });
 }
+// The ordered listing's first Etsy photo (the first mockup), four loading at a
+// time, kept across refreshes; else the artwork's own picture.
+const thumbs=new Map(),thumbQueue=[],thumbBoxes=new Map();let thumbsActive=0;
+function artworkOf(o){return /^([A-Z]{2,5}\d+)-/.exec(String(o.items?.[0]?.sku||'').toUpperCase())?.[1]||'';}
+function paintThumb(box,o){
+  const id=o.items?.find(i=>i.listingId)?.listingId,known=id?thumbs.get(id):null;
+  box.replaceChildren();
+  const url=known?.url||(known&&artworkOf(o)?'/api/artwork-library/'+artworkOf(o)+'/gallery':'');
+  if(url){const img=document.createElement('img');img.alt='';img.loading='lazy';img.src=url;img.onerror=()=>{box.textContent='No photo';};box.append(img);return;}
+  box.textContent=id&&!known?'…':'No photo';
+}
+function orderThumb(o){
+  const box=document.createElement('span');box.className='order-thumb';thumbBoxes.set(o.receiptId,box);
+  const id=o.items?.find(i=>i.listingId)?.listingId;
+  if(id&&!thumbs.has(id)&&!thumbQueue.includes(id)){thumbQueue.push(id);pumpThumbs();}
+  paintThumb(box,o);return box;
+}
+function pumpThumbs(){
+  while(thumbsActive<4&&thumbQueue.length){
+    const id=thumbQueue.shift();thumbsActive++;
+    api('/api/listing-converter/listing-image?listingId='+encodeURIComponent(id))
+      .then(data=>thumbs.set(id,{url:data.firstImageUrl||null}),()=>thumbs.set(id,{url:null}))
+      .finally(()=>{thumbsActive--;
+        for(const o of orders)if(o.items?.some(i=>i.listingId===id)){const box=thumbBoxes.get(o.receiptId);if(box)paintThumb(box,o);}
+        pumpThumbs();});
+  }
+}
 function renderOrders(){
   const list=$('list');list.replaceChildren();
   const matching=pickOrders();
@@ -53,19 +80,20 @@ function renderOrders(){
     const progress=o.status==='awaiting_supplier_approval'
       ? ' · Recommended: '+(o.supplier||'Available')
       : o.status==='approved_for_manual_order'?' · Approved for manual order'
+      : o.status==='supplier_submitted'||o.supplierSource==='submitted'?' · Sent to supplier'
+      : o.supplierSource==='tracking'?' · Linked in Order Tracking'
       : o.automaticRouting?.status==='manual_review'?' · Needs manual review'+((o.items||[]).length>1?' (more than one item)':'')
       : o.automaticRouting?.status==='retry'?' · Supplier retry pending'
       : candidate(o)?' · Custom candidate':' · Auto-checking supplier';
     status.textContent=(o.shipped?'Shipped / completed':'Order received')+progress;
-    btn.append(headline,item,status);
-    if(o.status==='awaiting_supplier_approval' || o.status==='approved_for_manual_order'){
-      const supplier=String(o.supplier||'').trim();
-      if(supplier){
-        const name=document.createElement('strong');
-        name.className='supplier-name';name.textContent=supplier.toUpperCase();
-        btn.append(name);
-      }
-    }
+    // The supplier on every order: recommended, sent to, or linked in Order Tracking.
+    const supplier=String(o.supplier||'').trim();
+    const name=document.createElement('strong');
+    name.className='supplier-name'+(supplier?'':' none');
+    name.textContent=supplier?supplier.toUpperCase():(o.shipped?'SUPPLIER NOT RECORDED':'NO SUPPLIER YET');
+    const words=document.createElement('span');words.className='order-text';
+    words.append(headline,item,status,name);
+    btn.append(orderThumb(o),words);
     btn.addEventListener('click',()=>{
       openOrder(o.receiptId).catch(error=>report('Could not load Etsy order #'+o.receiptId+': '+(error.message||String(error)),true));
     });
