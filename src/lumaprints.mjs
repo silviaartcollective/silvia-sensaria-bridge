@@ -116,7 +116,8 @@ export async function getLumaprintsShippingPrice({ recipient, subcategoryId, wid
   try {
     return await lumaprintsRequest('/pricing/shipping', { method: 'POST', retry: true, fetchImpl,
       body: { recipient, orderItems: [{ subcategoryId: Number(subcategoryId), quantity, width: Number(width), height: Number(height),
-        orderItemOptions: optionIds.map(id => ({ optionId: Number(id) })) }] } });
+        // A list of option IDs ([11, 51, 23]), as in an order (Lumaprints API docs).
+        orderItemOptions: optionIds.map(Number) }] } });
   } catch (error) {
     // 406 is Lumaprints' "No shipping method available" for the address.
     if (error?.status === 406) throw new ProviderApiError(PROVIDER, 'destination-unsupported', 'Lumaprints: no shipping method available to this destination for this product.', { status: 406 });
@@ -155,7 +156,7 @@ export async function submitLumaprintsOrder({ externalId, recipient, items, ship
 export function lumaprintsOrderItem({ externalItemId, subcategoryId, width, height, optionIds = [], fileUrl, quantity = 1 }) {
   return { externalItemId: String(externalItemId || ''), subcategoryId: Number(subcategoryId), quantity: Number(quantity) || 1,
     width: Number(width), height: Number(height), file: { imageUrl: String(fileUrl) },
-    orderItemOptions: optionIds.map(optionId => ({ optionId: Number(optionId) })) };
+    orderItemOptions: optionIds.map(Number) };
 }
 
 export async function getLumaprintsOrderTracking(orderNumber, { fetchImpl } = {}) {

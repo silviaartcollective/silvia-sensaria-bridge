@@ -6,7 +6,7 @@ import { parseDimensions, sameSize, wallArtFamily, finishFamily, shapeOf, toUsd,
 import { referenceAddress } from '../src/quote-destinations.mjs';
 import { testPrintfulConnection, createPrintfulDraftOrder, printfulShipments, getPrintfulShippingRates } from '../src/printful.mjs';
 import { scanPrintfulComparisonRows, clearPrintfulCaches, __test as printfulTest } from '../src/printful-comparison.mjs';
-import { testLumaprintsConnection, submitLumaprintsOrder, lumaprintsShipments, getLumaprintsShippingPrice } from '../src/lumaprints.mjs';
+import { testLumaprintsConnection, submitLumaprintsOrder, lumaprintsShipments, getLumaprintsShippingPrice, lumaprintsOrderItem } from '../src/lumaprints.mjs';
 import { scanLumaprintsComparisonRows, clearLumaprintsCaches, lumaprintsShippingMethods, fitsLimits, flattenOptions } from '../src/lumaprints-comparison.mjs';
 import { testGootenConnection, submitGootenOrder, gootenShipments, listGootenProducts } from '../src/gooten.mjs';
 import { scanGootenComparisonRows, clearGootenCaches, pickGootenOption, gootenVariantFacts } from '../src/gooten-comparison.mjs';
@@ -398,3 +398,15 @@ test('Printful: a variant missing from its product price list is priced from its
     { technique: 'digital', price: 17.25, currency: 'USD' });
   assert.equal(variantPrice({ currency: 'USD', variants: [{ id: 1, techniques: [] }] }, 48495), null);
 });
+
+test('Lumaprints: options go as a plain list of IDs in shipping quotes and orders, as its API documents', withEnv({ LUMAPRINTS_API_KEY: 'k', LUMAPRINTS_API_SECRET: 's', LUMAPRINTS_SANDBOX: 'true', LUMAPRINTS_API_URL: null }, async () => {
+  let body;
+  await getLumaprintsShippingPrice({ recipient: { country: 'US' }, subcategoryId: 101001, width: 12, height: 16, optionIds: [11, '51'],
+    fetchImpl: async (url, init) => { body = JSON.parse(init.body); return json(200, { shippingMethods: [] }); } });
+  assert.deepEqual(body.orderItems[0].orderItemOptions, [11, 51]);
+  assert.deepEqual(lumaprintsOrderItem({ subcategoryId: 1, width: 8, height: 10, optionIds: ['23'], fileUrl: 'https://x/a.jpg' }).orderItemOptions, [23]);
+  // A refused request says which field was wrong.
+  const bad = await getLumaprintsShippingPrice({ recipient: { country: 'US' }, subcategoryId: 1, width: 8, height: 10,
+    fetchImpl: async () => json(400, { title: 'One or more validation errors occurred.', errors: { 'recipient.zipCode': ['The zipCode field is required.'] } }) }).catch(e => e);
+  assert.match(bad.message, /recipient\.zipCode: The zipCode field is required\./);
+}));
