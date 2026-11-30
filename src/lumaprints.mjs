@@ -12,8 +12,10 @@ const PROVIDER = 'Lumaprints';
 const LIVE_BASE = 'https://us.api.lumaprints.com/api/v1';
 const SANDBOX_BASE = 'https://us.api-sandbox.lumaprints.com/api/v1';
 const flag = name => String(process.env[name] || '').toLowerCase() === 'true';
-const key = () => String(process.env.LUMAPRINTS_API_KEY || '').trim();
-const secret = () => String(process.env.LUMAPRINTS_API_SECRET || '').trim();
+// A value pasted in Render with quotes or spaces around it is read without them.
+const clean = value => String(value || '').trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+const key = () => clean(process.env.LUMAPRINTS_API_KEY);
+const secret = () => clean(process.env.LUMAPRINTS_API_SECRET);
 const storeId = () => String(process.env.LUMAPRINTS_STORE_ID || '').trim();
 const base = () => String(process.env.LUMAPRINTS_API_URL || (flag('LUMAPRINTS_SANDBOX') ? SANDBOX_BASE : LIVE_BASE)).trim().replace(/\/+$/, '');
 // The API's prices carry no currency field; Lumaprints bills its US accounts in USD.
@@ -62,8 +64,32 @@ const requireList = (payload, what, ...names) => {
 };
 
 // Authenticated: the stores list needs the API key and secret.
+// What the app sent, safe to show: which server and how long each value is
+// (never the values), to compare with the Lumaprints dashboard after a 401.
+export function lumaprintsCredentialFacts(env = process.env) {
+  const raw = name => String(env[name] || '');
+  const facts = { server: base().replace(/^https:\/\//, ''), sandbox: base() === SANDBOX_BASE,
+    keyLength: key().length, secretLength: secret().length };
+  const notes = [];
+  if (env.LUMAPRINTS_API_URL) notes.push('LUMAPRINTS_API_URL is set and overrides the server');
+  for (const name of ['LUMAPRINTS_API_KEY', 'LUMAPRINTS_API_SECRET'])
+    if (/\s/.test(clean(raw(name)))) notes.push(name + ' has a space or line break inside it');
+  if (key() && key() === secret()) notes.push('the key and secret are the same value');
+  return { ...facts, notes };
+}
 export async function testLumaprintsConnection({ fetchImpl } = {}) {
-  const stores = requireList(await lumaprintsRequest('/stores', { fetchImpl, timeoutMs: 12000 }), 'stores', 'stores');
+  let response;
+  try { response = await lumaprintsRequest('/stores', { fetchImpl, timeoutMs: 12000 }); }
+  catch (error) {
+    if (error?.kind === 'invalid-credentials') {
+      const f = lumaprintsCredentialFacts();
+      error.message += ` Sent to ${f.server} (${f.sandbox ? 'sandbox: needs keys from sandbox.lumaprints.com' : 'live: needs keys from dashboard.lumaprints.com, not the sandbox'}) ` +
+        `with a ${f.keyLength}-character key and a ${f.secretLength}-character secret; compare these lengths with Developer → API Keys.` +
+        (f.notes.length ? ' Note: ' + f.notes.join('; ') + '.' : '');
+    }
+    throw error;
+  }
+  const stores = requireList(response, 'stores', 'stores');
   // Each store's name and ID, so the ID for LUMAPRINTS_STORE_ID can be copied
   // from the app (Lumaprints lists it as storeId).
   const list = stores.map(store => ({ id: String(store?.storeId ?? store?.id ?? store?.store_id ?? ''),
