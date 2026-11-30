@@ -233,6 +233,8 @@ test('Lumaprints: Basic-auth connection test against the stores endpoint', withE
   assert.equal(seen.url, 'https://us.api-sandbox.lumaprints.com/api/v1/stores');
   assert.equal(seen.init.headers.Authorization, 'Basic ' + Buffer.from(`${SECRETS.LUMAPRINTS_API_KEY}:${SECRETS.LUMAPRINTS_API_SECRET}`).toString('base64'));
   assert.deepEqual([ok.storeCount, ok.sandbox], [1, true]);
+  // Each store's name and ID, to copy into LUMAPRINTS_STORE_ID.
+  assert.deepEqual(ok.stores, [{ id: '9', name: 'Silvia' }]);
   const bad = await testLumaprintsConnection({ fetchImpl: async () => json(403, { message: 'Forbidden' }) }).catch(e => e);
   assert.equal(bad.kind, 'invalid-credentials');
   const gone = await getLumaprintsShippingPrice({ recipient: { country: 'KP' }, subcategoryId: 101001, width: 12, height: 16,

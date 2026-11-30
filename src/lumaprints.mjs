@@ -64,8 +64,12 @@ const requireList = (payload, what, ...names) => {
 // Authenticated: the stores list needs the API key and secret.
 export async function testLumaprintsConnection({ fetchImpl } = {}) {
   const stores = requireList(await lumaprintsRequest('/stores', { fetchImpl, timeoutMs: 12000 }), 'stores', 'stores');
-  return { ok: true, authenticated: true, storeCount: stores.length, sandbox: base() === SANDBOX_BASE,
-    storeIdConfigured: Boolean(storeId()) };
+  // Each store's name and ID, so the ID for LUMAPRINTS_STORE_ID can be copied
+  // from the app (Lumaprints lists it as storeId).
+  const list = stores.map(store => ({ id: String(store?.storeId ?? store?.id ?? store?.store_id ?? ''),
+    name: String(store?.storeName ?? store?.name ?? store?.store_name ?? '') })).filter(store => store.id);
+  return { ok: true, authenticated: true, storeCount: stores.length, stores: list, sandbox: base() === SANDBOX_BASE,
+    storeIdConfigured: Boolean(storeId()), storeIdMatches: Boolean(storeId()) && list.some(store => store.id === storeId()) };
 }
 
 export const listLumaprintsCategories = async ({ fetchImpl } = {}) =>
