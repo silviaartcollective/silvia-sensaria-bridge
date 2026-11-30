@@ -233,8 +233,14 @@ test('Lumaprints: Basic-auth connection test against the stores endpoint', withE
   assert.equal(seen.url, 'https://us.api-sandbox.lumaprints.com/api/v1/stores');
   assert.equal(seen.init.headers.Authorization, 'Basic ' + Buffer.from(`${SECRETS.LUMAPRINTS_API_KEY}:${SECRETS.LUMAPRINTS_API_SECRET}`).toString('base64'));
   assert.deepEqual([ok.storeCount, ok.sandbox], [1, true]);
+  // Each store's name and ID, to copy into LUMAPRINTS_STORE_ID.
+  assert.deepEqual(ok.stores, [{ id: '9', name: 'Silvia' }]);
   const bad = await testLumaprintsConnection({ fetchImpl: async () => json(403, { message: 'Forbidden' }) }).catch(e => e);
   assert.equal(bad.kind, 'invalid-credentials');
+  // A rejected key says where it went and how long the values were, never the values.
+  assert.match(bad.message, /Sent to us\.api-sandbox\.lumaprints\.com\/api\/v1 \(sandbox/);
+  assert.match(bad.message, new RegExp('with a ' + SECRETS.LUMAPRINTS_API_KEY.length + '-character key and a ' + SECRETS.LUMAPRINTS_API_SECRET.length + '-character secret'));
+  assert.ok(!bad.message.includes(SECRETS.LUMAPRINTS_API_KEY) && !bad.message.includes(SECRETS.LUMAPRINTS_API_SECRET));
   const gone = await getLumaprintsShippingPrice({ recipient: { country: 'KP' }, subcategoryId: 101001, width: 12, height: 16,
     fetchImpl: async () => json(406, { message: 'No shipping method available' }) }).catch(e => e);
   assert.equal(statusForError(gone), 'destination-unsupported');
