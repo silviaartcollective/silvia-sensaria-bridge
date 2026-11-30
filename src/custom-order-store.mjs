@@ -54,12 +54,12 @@ export function summarizeOrder(record, review = null) {
     buyer: String(r.name || 'Buyer'), country: String(r.country_iso || ''),
     receivedAt: record.receivedAt, paid: paidReceipt(r, record.source),
     shipped: r.is_shipped === true || r.was_shipped === true || (Array.isArray(r.shipments) && r.shipments.length > 0),
-    items: items.map(t => ({ title: t.title || '', sku: t.sku || '', quantity: Number(t.quantity || 1) })),
+    items: items.map(t => ({ title: t.title || '', sku: t.sku || '', quantity: Number(t.quantity || 1), listingId: Number(t.listing_id) || null })),
     itemCount: items.reduce((n, t) => n + Number(t.quantity || 1), 0),
     merchandise: money(r.total_price), shipping: money(r.total_shipping_cost),
     classification: review?.classification || 'unclassified',
     status: review?.status || 'needs_review',
-    supplier: review?.regularPlan?.supplier || review?.plan?.supplier || '',
+    supplier: review?.regularPlan?.supplier || review?.plan?.supplier || review?.approval?.supplier || '',
     automaticRouting: review?.automaticRouting || null,
     inference: inferOrder(r), updatedAt: review?.updatedAt || record.receivedAt
   };
