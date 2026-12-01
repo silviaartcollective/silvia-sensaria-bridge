@@ -4755,10 +4755,12 @@ const server = http.createServer(async (req, res) => {
       const ledger=ledgerStore(),live=data.orders.filter(o=>!o.error);
       for(let i=0;i<live.length;i+=8)await Promise.all(live.slice(i,i+8).map(async o=>{
         const [record,tracking]=await Promise.all([ledger.read(o.receiptId).catch(()=>null),readTrackingRecord(o.receiptId).catch(()=>null)]);
-        const placed=record?.provider&&!['rejected','fulfilled_elsewhere'].includes(record.state)?record.provider:'';
+        // A refused order (nothing created) stays with that supplier to be sent again.
+        const placed=record?.provider&&record.state!=='fulfilled_elsewhere'?record.provider:'';
         if(o.supplier)o.recommendedSupplier=o.supplier;
+        if(record?.state)o.submissionState=record.state;
         if(tracking?.supplier){o.supplier=tracking.supplier;o.supplierSource='tracking';}
-        else if(placed){o.supplier=placed;o.supplierSource=record.state==='prepared'?'assigned':'submitted';}
+        else if(placed){o.supplier=placed;o.supplierSource=['prepared','rejected'].includes(record.state)?'assigned':'submitted';}
       }));
       return sendJson(res,200,{ok:true,...data});
     }
