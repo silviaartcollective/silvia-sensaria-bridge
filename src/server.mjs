@@ -4747,7 +4747,7 @@ const server = http.createServer(async (req, res) => {
         const placed=record?.provider&&!['rejected','fulfilled_elsewhere'].includes(record.state)?record.provider:'';
         if(o.supplier)o.recommendedSupplier=o.supplier;
         if(tracking?.supplier){o.supplier=tracking.supplier;o.supplierSource='tracking';}
-        else if(placed){o.supplier=placed;o.supplierSource='submitted';}
+        else if(placed){o.supplier=placed;o.supplierSource=record.state==='prepared'?'assigned':'submitted';}
       }));
       return sendJson(res,200,{ok:true,...data});
     }

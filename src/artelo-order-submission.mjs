@@ -411,9 +411,12 @@ export async function resolveSubmission(receiptId, input = {}, { deps = {} } = {
   }
   if (input.outcome === 'reassign') {
     const provider = words(input.provider).toLowerCase();
-    if (!record || !['prepared', 'rejected'].includes(record.state)) throw new Error('Only a prepared or rejected order can be given to another supplier.');
+    if (!/^[a-z]{3,20}$/.test(provider)) throw new Error('Choose the supplier to move the order to.');
+    // An order with no record yet (only a recommendation) is simply assigned.
+    if (record && !['prepared', 'rejected'].includes(record.state)) throw new Error('Only a prepared or rejected order can be given to another supplier.');
     if (input.confirm !== `REASSIGN ${id} TO ${provider.toUpperCase()}`) throw new Error(`Type "REASSIGN ${id} TO ${provider.toUpperCase()}" to change the order's supplier.`);
-    const next = transition(record, 'prepared', { provider, note: `Reassigned from ${record.provider} to ${provider} by the operator.` });
+    const next = transition(record, 'prepared', { provider, fields: { receiptId: id },
+      note: record ? `Reassigned from ${record.provider} to ${provider} by the operator.` : `Assigned to ${provider} by the operator.` });
     await d.ledger.write(id, next);
     return next;
   }
@@ -426,7 +429,28 @@ export async function resolveSubmission(receiptId, input = {}, { deps = {} } = {
     await d.ledger.write(id, next);
     return next;
   }
-  throw new Error('Unknown outcome. Use received, not_received, reassign or fulfilled_elsewhere.');
+  // The supplier cancelled an order it had received: the record closes (as
+  // rejected) and the order may go to another supplier, named in moveTo.
+  if (input.outcome === 'cancelled') {
+    if (!record || !['submitted', 'accepted'].includes(record.state))
+      throw new Error('Only an order the supplier received can be marked as cancelled there.');
+    const word = `CANCELLED ${id} AT ${String(record.provider).toUpperCase()}`;
+    if (input.confirm !== word) throw new Error(`Type "${word}" once ${record.provider} has cancelled the order.`);
+    let next = transition(record, 'rejected', { provider: record.provider,
+      fields: { cancelledSupplierOrderId: record.supplierOrderId || '', supplierOrderId: '' },
+      note: `Cancelled at ${record.provider}${record.supplierOrderId ? ' (order ' + record.supplierOrderId + ')' : ''}, confirmed by the operator.` });
+    const moveTo = words(input.moveTo).toLowerCase();
+    if (moveTo && moveTo !== record.provider)
+      next = transition(next, 'prepared', { provider: moveTo, note: `Reassigned from ${record.provider} to ${moveTo} after the cancellation.` });
+    await d.ledger.write(id, next);
+    // The order is no longer placed: a new supplier order may be made for it.
+    const order = await d.readOrder(id).catch(() => null);
+    if (order?.review) await d.saveReview(id, { ...order.review, supplierOrderId: null, status: 'approved_for_manual_order',
+      approval: { ...(order.review.approval || {}), supplierOrderSubmitted: false, cancelledAt: d.now().toISOString(), cancelledSupplier: record.provider },
+      updatedAt: d.now().toISOString() });
+    return next;
+  }
+  throw new Error('Unknown outcome. Use received, not_received, reassign, cancelled or fulfilled_elsewhere.');
 }
 
 // A supplier other than this one already received the order (for the
