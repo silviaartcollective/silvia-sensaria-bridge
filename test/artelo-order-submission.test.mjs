@@ -398,3 +398,26 @@ test('the server sends automatically only inside the ARTELO_AUTO_SUBMIT_ENABLED 
   for (const file of ['src/auto-fulfillment.mjs', 'src/regular-order-routing.mjs'])
     assert.doesNotMatch(read(file), /autoSubmitArteloOrder/, file);
 });
+
+test('an order assigned to Sensaria can move to Lumaprints; one a supplier received moves only once it is cancelled there', async () => {
+  // Sensaria CSV downloaded (prepared) → Lumaprints, with the typed confirmation.
+  const s = world();
+  s.state.ledger = transition(null, 'prepared', { provider: 'sensaria', fields: { receiptId: RECEIPT } });
+  await assert.rejects(resolveSubmission(RECEIPT, { outcome: 'reassign', provider: 'lumaprints', confirm: 'REASSIGN 3456789012 TO ARTELO' }, { deps: s.deps }), /REASSIGN 3456789012 TO LUMAPRINTS/);
+  const moved = await resolveSubmission(RECEIPT, { outcome: 'reassign', provider: 'lumaprints', confirm: 'REASSIGN 3456789012 TO LUMAPRINTS' }, { deps: s.deps });
+  assert.deepEqual([moved.provider, moved.state], ['lumaprints', 'prepared']);
+  // No record yet (only a recommendation): simply assigned.
+  const fresh = world();
+  assert.equal((await resolveSubmission(RECEIPT, { outcome: 'reassign', provider: 'lumaprints', confirm: 'REASSIGN 3456789012 TO LUMAPRINTS' }, { deps: fresh.deps })).provider, 'lumaprints');
+  // Received by Artelo: reassigning is refused until it is confirmed cancelled there.
+  const w = world();
+  w.state.ledger = { ...transition(null, 'prepared', { provider: 'artelo', fields: { receiptId: RECEIPT } }), state: 'submitted', supplierOrderId: 'ART-5' };
+  w.state.review = { ...w.state.review, supplierOrderId: 'ART-5', status: 'supplier_submitted', approval: { supplierOrderSubmitted: true } };
+  await assert.rejects(resolveSubmission(RECEIPT, { outcome: 'reassign', provider: 'lumaprints', confirm: 'REASSIGN 3456789012 TO LUMAPRINTS' }, { deps: w.deps }), /prepared or rejected/);
+  await assert.rejects(resolveSubmission(RECEIPT, { outcome: 'cancelled', confirm: 'yes', moveTo: 'lumaprints' }, { deps: w.deps }), /CANCELLED 3456789012 AT ARTELO/);
+  const after = await resolveSubmission(RECEIPT, { outcome: 'cancelled', confirm: 'CANCELLED 3456789012 AT ARTELO', moveTo: 'lumaprints' }, { deps: w.deps });
+  assert.deepEqual([after.provider, after.state, after.cancelledSupplierOrderId], ['lumaprints', 'prepared', 'ART-5']);
+  assert.equal(w.state.review.supplierOrderId, null);
+  assert.equal(w.state.review.approval.supplierOrderSubmitted, false);
+  assert.equal(w.state.review.approval.cancelledSupplier, 'artelo');
+});
