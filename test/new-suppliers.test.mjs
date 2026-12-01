@@ -6,7 +6,7 @@ import { parseDimensions, sameSize, wallArtFamily, finishFamily, shapeOf, toUsd,
 import { referenceAddress } from '../src/quote-destinations.mjs';
 import { testPrintfulConnection, createPrintfulDraftOrder, printfulShipments, getPrintfulShippingRates } from '../src/printful.mjs';
 import { scanPrintfulComparisonRows, clearPrintfulCaches, __test as printfulTest } from '../src/printful-comparison.mjs';
-import { testLumaprintsConnection, submitLumaprintsOrder, lumaprintsShipments, getLumaprintsShippingPrice, lumaprintsOrderItem } from '../src/lumaprints.mjs';
+import { testLumaprintsConnection, submitLumaprintsOrder, lumaprintsShipments, getLumaprintsShippingPrice, lumaprintsOrderItem, getLumaprintsProductPrice } from '../src/lumaprints.mjs';
 import { scanLumaprintsComparisonRows, clearLumaprintsCaches, lumaprintsShippingMethods, fitsLimits, flattenOptions } from '../src/lumaprints-comparison.mjs';
 import { testGootenConnection, submitGootenOrder, gootenShipments, listGootenProducts } from '../src/gooten.mjs';
 import { scanGootenComparisonRows, clearGootenCaches, pickGootenOption, gootenVariantFacts } from '../src/gooten-comparison.mjs';
@@ -409,4 +409,23 @@ test('Lumaprints: options go as a plain list of IDs in shipping quotes and order
   const bad = await getLumaprintsShippingPrice({ recipient: { country: 'US' }, subcategoryId: 1, width: 8, height: 10,
     fetchImpl: async () => json(400, { title: 'One or more validation errors occurred.', errors: { 'recipient.zipCode': ['The zipCode field is required.'] } }) }).catch(e => e);
   assert.match(bad.message, /recipient\.zipCode: The zipCode field is required\./);
+}));
+
+test('Lumaprints: product price uses its documented body, and a refused single item is asked again as a list', withEnv({ LUMAPRINTS_API_KEY: 'k', LUMAPRINTS_API_SECRET: 's', LUMAPRINTS_SANDBOX: 'true', LUMAPRINTS_API_URL: null }, async () => {
+  const bodies = [];
+  const single = await getLumaprintsProductPrice({ subcategoryId: 101001, width: 30, height: 40, optionIds: [1, '2'],
+    fetchImpl: async (url, init) => { bodies.push(JSON.parse(init.body)); return json(200, { price: 81.5 }); } });
+  assert.deepEqual(bodies[0], { subcategoryId: 101001, size: { width: 30, height: 40 }, options: [1, 2] });
+  assert.equal(single.price, 81.5);
+  bodies.length = 0;
+  const listed = await getLumaprintsProductPrice({ subcategoryId: 101001, width: 30, height: 40,
+    fetchImpl: async (url, init) => { const body = JSON.parse(init.body); bodies.push(body);
+      return Array.isArray(body) ? json(200, [{ status: 200, price: 79 }]) : json(400, { message: 'Bad Request' }); } });
+  assert.equal(bodies.length, 2);
+  assert.ok(Array.isArray(bodies[1]) && bodies[1][0].size.width === 30);
+  assert.equal(listed.price, 79);
+  // An item refused inside the list says why.
+  const refused = await getLumaprintsProductPrice({ subcategoryId: 104, width: 8, height: 10,
+    fetchImpl: async (url, init) => Array.isArray(JSON.parse(init.body)) ? json(200, [{ status: 400, message: 'A frame style option is required.' }]) : json(400, {}) }).catch(e => e);
+  assert.match(refused.message, /could not price this product: A frame style option is required/);
 }));

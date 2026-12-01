@@ -141,15 +141,19 @@ export async function scanLumaprintsComparisonRows({ rows = [], countryCode, key
     // One quote per subcategory (canvas depth or paper), the cheapest wins.
     const quotes = await mapLimit(fitting.slice(0, 4), 2, async sub => {
       try {
-        const options = flattenOptions(await cached(optionCache, String(sub.id), () => api.listLumaprintsOptions(sub.id)));
+        let options;
+        try { options = flattenOptions(await cached(optionCache, String(sub.id), () => api.listLumaprintsOptions(sub.id))); }
+        catch (error) { return { sub, status: statusForError(error, 'quote-error'), reason: 'Options list failed (' + sub.name + '): ' + (error?.message || error) }; }
         const { chosen, frame, frameColors } = chooseOptions(sub.family, options, finish);
         if (FRAMED.has(sub.family) && !frame) return { sub, status: 'finish-no-match',
           reason: `Lumaprints ${sub.name} has no ${finish} frame option (frame colours: ${frameColors.join(', ') || 'none listed'}).` };
         const optionIds = chosen.map(o => o.id);
         const quoteKey = `${sub.id}|${size.width}x${size.height}|${optionIds.join(',')}|${address.countryCode}`;
         return await cached(quoteCache, quoteKey, async () => {
-          const pricing = await api.getLumaprintsProductPrice({ subcategoryId: sub.id, width: size.width, height: size.height, optionIds });
-          const product = amount(pricing?.price ?? pricing?.data?.price ?? pricing?.totalPrice ?? pricing?.total);
+          let pricing;
+          try { pricing = await api.getLumaprintsProductPrice({ subcategoryId: sub.id, width: size.width, height: size.height, optionIds }); }
+          catch (error) { return { sub, status: statusForError(error, 'quote-error'), reason: 'Product price failed (' + sub.name + '): ' + (error?.message || error) }; }
+          const product = amount(pricing?.price ?? pricing?.productPrice ?? pricing?.data?.price ?? pricing?.totalPrice ?? pricing?.total);
           if (product == null || product <= 0) return { sub, status: 'price-unavailable', reason: 'Lumaprints returned no product price.' };
           let shippingPayload;
           try { shippingPayload = await api.getLumaprintsShippingPrice({ recipient, subcategoryId: sub.id, width: size.width, height: size.height, optionIds }); }
