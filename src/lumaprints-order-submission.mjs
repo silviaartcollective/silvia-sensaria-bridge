@@ -112,7 +112,8 @@ export async function previewLumaprintsOrder(receiptId, { shopId, latestReceipt 
   const { recipient, issues: addressIssues } = lumaprintsRecipient(receipt);
   blockers.push(...addressIssues);
   // Every item: its production crop (a private link) and Lumaprints' product and price.
-  const items = eligible?.items || [], several = items.length > 1, lines = [];
+  // Every item (a combined order), or the one item of an app without combined orders.
+  const items = (eligible?.items || (eligible?.item ? [{ ...eligible.item, quantity: 1 }] : [])), several = items.length > 1, lines = [];
   for (const [index, item] of items.entries()) {
     const label = several ? ` (${item.artworkId} ${item.size})` : '';
     let asset = null, quote = null;
