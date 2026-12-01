@@ -80,7 +80,7 @@ function renderOrders(){
     // Who has the order comes first: linked in Order Tracking, or sent.
     const progress=o.supplierSource==='tracking'?' · Linked in Order Tracking'
       : o.status==='supplier_submitted'||o.supplierSource==='submitted'?' · Sent to supplier'
-      : o.supplierSource==='assigned'?' · Assigned to supplier'
+      : o.supplierSource==='assigned'?(o.submissionState==='rejected'?' · Refused by supplier, not created: fix and submit again':' · Assigned to supplier')
       : o.status==='awaiting_supplier_approval'
       ? ' · Recommended: '+(o.supplier||'Available')
       : o.status==='approved_for_manual_order'?' · Approved for manual order'
