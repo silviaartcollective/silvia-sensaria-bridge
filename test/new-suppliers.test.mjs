@@ -217,7 +217,8 @@ const lumaCatalog = {
   listLumaprintsSubcategories: async id => ({
     101: [{ subcategoryId: 101001, name: '0.75in Stretched Canvas', minWidth: 8, maxWidth: 40, minHeight: 8, maxHeight: 60 },
       { subcategoryId: 101002, name: '1.25in Stretched Canvas', minWidth: 8, maxWidth: 40, minHeight: 8, maxHeight: 60 }],
-    102: [{ subcategoryId: 102001, name: '0.75in Framed Canvas', minWidth: 8, maxWidth: 40, minHeight: 8, maxHeight: 50 }],
+    102: [{ subcategoryId: 102001, name: '0.75in Framed Canvas', minWidth: 8, maxWidth: 40, minHeight: 8, maxHeight: 50 },
+      { subcategoryId: 102002, name: '1.25in Framed Canvas', minWidth: 8, maxWidth: 40, minHeight: 8, maxHeight: 50 }],
     103: [{ subcategoryId: 103001, name: 'Archival Matte Fine Art Paper', minWidth: 4, maxWidth: 44, minHeight: 4, maxHeight: 96 }],
     104: [{ subcategoryId: 104001, name: 'Metal Print', minWidth: 4, maxWidth: 40, minHeight: 4, maxHeight: 40 }] })[id],
   listLumaprintsOptions: async id => (String(id).startsWith('102') ? [
@@ -250,7 +251,7 @@ test('Lumaprints: any size within limits is priced exactly; framed canvas needs 
   clearLumaprintsCaches();
   const priced = [];
   const deps = { ...lumaCatalog,
-    getLumaprintsProductPrice: async args => { priced.push(args); return { price: args.subcategoryId === 101002 ? 61.2 : args.subcategoryId === 102001 ? 132.4 : 48.9, options: [{ name: 'Image Wrap', price: 0 }] }; },
+    getLumaprintsProductPrice: async args => { priced.push(args); return { price: args.subcategoryId === 101002 ? 61.2 : args.subcategoryId === 102002 ? 132.4 : args.subcategoryId === 102001 ? 99 : 48.9, options: [{ name: 'Image Wrap', price: 0 }] }; },
     getLumaprintsShippingPrice: async () => [{ shippingMethod: 'Freight', cost: 9.0, status: 'Freight' }, { shippingMethod: 'UPS Ground', cost: 18.35, status: 'Success' }, { shippingMethod: 'FedEx 2Day', cost: 32.15, status: 'Success' }] };
   const rows = [{ productCode: 'FC', size: '30x40', finish: 'Black' }, { productCode: 'FC', size: '30x40', finish: 'Brown' },
     { productCode: 'C', size: '20x60', finish: '—' }, { productCode: 'C', size: '24x24', finish: '—' }, { productCode: 'C', size: '50x70', finish: '—' }];
@@ -263,8 +264,11 @@ test('Lumaprints: any size within limits is priced exactly; framed canvas needs 
   assert.equal(records.get('FC|30x40|brown').status, 'finish-no-match', 'no walnut/brown frame option');
   const pano = records.get('C|20x60|none');
   assert.equal(pano.status, 'available');
-  assert.equal(pano.meta.canvasThicknessInches, 0.75, 'the cheaper of 0.75" and 1.25" canvas, its depth shown');
-  assert.equal(pano.meta.alternatives[0].productName, '1.25in Stretched Canvas');
+  // The shop's 1.25" canvas, not the cheaper 0.75" one (never priced).
+  assert.equal(pano.meta.canvasThicknessInches, 1.25);
+  assert.equal(pano.productCost, 61.2);
+  assert.ok(!priced.some(p => p.subcategoryId === 101001 || p.subcategoryId === 102001), 'the 0.75" products are not quoted');
+  assert.equal(fc.meta.subcategoryId, 102002);
   assert.equal(records.get('C|24x24|none').meta.shape, 'square');
   assert.equal(records.get('C|50x70|none').status, 'unsupported-size');
   assert.ok(priced.every(p => p.width <= p.height));

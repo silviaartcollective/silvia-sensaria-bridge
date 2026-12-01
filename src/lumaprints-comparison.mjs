@@ -103,6 +103,8 @@ export function lumaprintsShippingMethods(payload) {
     .sort((a, b) => a.cost - b.cost);
 }
 
+// The canvas depth the shop sells, in inches (LUMAPRINTS_CANVAS_DEPTH, else 1.25).
+export const canvasDepth = (env = process.env) => { const v = Number(env.LUMAPRINTS_CANVAS_DEPTH); return v > 0 ? v : 1.25; };
 export async function scanLumaprintsComparisonRows({ rows = [], countryCode, keyOf = rowKey, fresh = false, deps = {} } = {}) {
   const api = { listLumaprintsOptions, getLumaprintsProductPrice, getLumaprintsShippingPrice, ...deps };
   const result = new Map();
@@ -138,8 +140,20 @@ export async function scanLumaprintsComparisonRows({ rows = [], countryCode, key
         meta: { limits: family.map(s => ({ name: s.name, ...s.limits })) } }));
       return;
     }
-    // One quote per subcategory (canvas depth or paper), the cheapest wins.
-    const quotes = await mapLimit(fitting.slice(0, 4), 2, async sub => {
+    // Canvas and framed canvas are the shop's depth (1.25" stretcher bars, as the
+    // Sensaria products), not the thinnest and cheapest Lumaprints offers.
+    const depth = canvasDepth();
+    let candidates = fitting;
+    if ((row?.productCode === 'C' || row?.productCode === 'FC') && fitting.some(s => s.thickness != null)) {
+      candidates = fitting.filter(s => s.thickness === depth);
+      if (!candidates.length) {
+        result.set(key, quoteRecord({ provider: PROVIDER, status: 'not-offered',
+          reason: `Lumaprints has no ${depth}" deep ${PRODUCT_LABELS[row?.productCode] || 'canvas'} in ${row?.size} (it offers ${[...new Set(fitting.map(s => s.thickness).filter(v => v != null))].map(v => v + '"').join(', ') || 'other depths'}).` }));
+        return;
+      }
+    }
+    // One quote per subcategory (paper, or the canvas at the shop's depth), the cheapest wins.
+    const quotes = await mapLimit(candidates.slice(0, 4), 2, async sub => {
       try {
         let options;
         try { options = flattenOptions(await cached(optionCache, String(sub.id), () => api.listLumaprintsOptions(sub.id))); }
