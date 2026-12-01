@@ -154,6 +154,12 @@ export async function findLumaprintsOrderByExternalId(externalId, { fetchImpl } 
   return orders.find(o => String(o?.externalId || o?.externalOrderId || '') === String(externalId)) || null;
 }
 
+// Lumaprints requires a production time on every order: regular (standard),
+// nextday or sameday (LUMAPRINTS_PRODUCTION_TIME; regular unless set).
+export function lumaprintsProductionTime(env = process.env) {
+  const value = String(env.LUMAPRINTS_PRODUCTION_TIME || '').trim().toLowerCase();
+  return ['regular', 'nextday', 'sameday'].includes(value) ? value : 'regular';
+}
 // Submits an order once: an existing order with this external ID is returned
 // instead, the hook can refuse a repeat, and the request itself is not retried.
 export async function submitLumaprintsOrder({ externalId, recipient, items, shippingMethod = 'default', alreadySubmitted, fetchImpl } = {}) {
@@ -164,7 +170,7 @@ export async function submitLumaprintsOrder({ externalId, recipient, items, ship
   const existing = await findLumaprintsOrderByExternalId(id, { fetchImpl });
   if (existing) return { duplicate: true, order: existing };
   const order = await lumaprintsRequest('/orders', { method: 'POST', retry: false, fetchImpl,
-    body: { externalId: id, storeId: Number(storeId()), shippingMethod, recipient, orderItems: items } });
+    body: { externalId: id, storeId: Number(storeId()), shippingMethod, productionTime: lumaprintsProductionTime(), recipient, orderItems: items } });
   return { duplicate: false, order };
 }
 

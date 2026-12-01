@@ -86,6 +86,10 @@ test('submitted once, with the confirmation; a failure leaves it unknown and is 
   const r = world({ submit: async () => { throw new Error('Lumaprints API refused the request (HTTP 400): bad file.'); } });
   await assert.rejects(submitLumaprintsOrderForReceipt(RECEIPT, { confirm: lumaprintsConfirmation(RECEIPT), dashboardChecked: true }, { shopId: 77, deps: r.deps }), /rejected the order/);
   assert.equal(r.state.ledger.state, 'rejected');
+  // Refused by Lumaprints (nothing created): once fixed, it may be submitted again.
+  r.deps.submitOrder = async () => ({ duplicate: false, order: { orderNumber: 'LP-900' } });
+  const again = await submitLumaprintsOrderForReceipt(RECEIPT, { confirm: lumaprintsConfirmation(RECEIPT), dashboardChecked: true }, { shopId: 77, deps: r.deps });
+  assert.deepEqual([again.state, again.supplierOrderId], ['submitted', 'LP-900']);
 });
 
 test('recipient and print orientation', () => {

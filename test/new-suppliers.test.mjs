@@ -287,6 +287,16 @@ test('Lumaprints: orders refused while disabled, checked for an existing externa
   assert.deepEqual([dup.duplicate, methods], [true, ['GET']]);
   const hooked = await submitLumaprintsOrder({ externalId: 'etsy-6', alreadySubmitted: async () => true, recipient: {}, items: [{}], fetchImpl: async () => { throw new Error('no request expected'); } });
   assert.equal(hooked.duplicate, true);
+  // A new order carries the store, shipping method and the production time Lumaprints requires.
+  let posted;
+  await submitLumaprintsOrder({ externalId: 'etsy-7', recipient: { country: 'US' }, items: [{}],
+    fetchImpl: async (url, init) => { if (init.method === 'POST') { posted = JSON.parse(init.body); return json(200, { orderNumber: 'LP-9' }); } return json(200, []); } });
+  assert.deepEqual([posted.storeId, posted.shippingMethod, posted.productionTime], [9, 'default', 'regular']);
+  process.env.LUMAPRINTS_PRODUCTION_TIME = 'nextday';
+  await submitLumaprintsOrder({ externalId: 'etsy-8', recipient: {}, items: [{}],
+    fetchImpl: async (url, init) => { if (init.method === 'POST') { posted = JSON.parse(init.body); return json(200, { orderNumber: 'LP-10' }); } return json(200, []); } });
+  assert.equal(posted.productionTime, 'nextday');
+  delete process.env.LUMAPRINTS_PRODUCTION_TIME;
   const parsed = lumaprintsShipments({ order: { orderStatus: 'Shipped' }, shipments: [{ id: 3, trackingNumber: '1Z999', carrier: 'UPS', trackingUrl: 'https://ups/1Z999' }, { id: 4, trackingNumber: '' }] });
   assert.deepEqual([parsed.status, parsed.shipments.length, parsed.shipments[0].carrier], ['shipped', 1, 'UPS']);
 }));
