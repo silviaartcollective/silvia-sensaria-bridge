@@ -99,8 +99,8 @@ test('a timeout leaves the order unknown and blocked; a 4xx is a rejection', asy
 
 test('the server routes and the order panel', () => {
   const server = readFileSync(new URL('../src/server.mjs', import.meta.url), 'utf8');
-  assert.match(server, /\|printshrimp-preview\|printshrimp-submit\|printshrimp-verify\)\$\/\);/);
-  assert.match(server, /'submission-resolve','printshrimp-submit','printshrimp-verify'\]\.includes\(action\)/);
+  assert.match(server, /\|printshrimp-preview\|printshrimp-submit\|printshrimp-verify[|)]/);
+  assert.match(server, /'submission-resolve','printshrimp-submit','printshrimp-verify'[,\]]/);
   assert.match(server, /const printShrimpDeps=\{\.\.\.deps,smallerArtwork:printShrimpSizeCrop,publicArtworkUrl:/);
   const client = readFileSync(new URL('../src/supplier-order-client.js', import.meta.url), 'utf8');
   assert.doesNotThrow(() => new vm.Script(client));

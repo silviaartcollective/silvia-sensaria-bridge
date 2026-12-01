@@ -60,7 +60,7 @@ pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
 <div id="empty">Select an order to view its details, shipment status, and tracking.</div>
 <div id="details" class="hidden">
 <h2 id="buyer"></h2><div id="order-meta" class="small"></div>
-<div id="supplier-banner" class="supplier-banner hidden"><span class="eyebrow">Recommended fulfillment supplier</span><strong id="supplier-name"></strong><span class="small" id="supplier-note"></span></div>
+<div id="supplier-banner" class="supplier-banner hidden"><span class="eyebrow" id="supplier-eyebrow">Recommended fulfillment supplier</span><strong id="supplier-name"></strong><span class="small" id="supplier-note"></span></div>
 <div class="detailrow"><strong>Artwork / items</strong><pre id="items"></pre></div>
 <div class="detailrow"><strong>Shipping address</strong><pre id="address"></pre></div>
 <div class="detailrow"><strong>Shipping status &amp; tracking</strong><pre id="shipment"></pre></div>

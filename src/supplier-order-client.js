@@ -65,8 +65,22 @@ function printShrimpPreviewText(p){
   ...((p.switches||[]).length?['Not authorized yet:',...p.switches.map(b=>' • '+b)]:['Authorized for this one order.'])
  ].join('\n');
 }
-const SUPPLIER_LABELS={artelo:'Artelo',printshrimp:'PrintShrimp'};
-const SUPPLIER_SWITCHES={artelo:'ARTELO_FULFILLMENT_ENABLED',printshrimp:'PRINTSHRIMP_FULFILLMENT_ENABLED'};
+function lumaprintsPreviewText(p){
+ const r=p.recipient||{},c=p.expectedCost||{};
+ return [
+  ...(p.items||[]).map((i,n)=>line('Item '+(n+1),(i.quantity>1?i.quantity+' × ':'')+i.artworkId+' '+i.size+' · '+(i.product||'no Lumaprints product')+
+   (i.options?.length?' ('+i.options.join(', ')+')':'')+(i.printedAs?' · printed '+i.printedAs:'')+(i.totalUsd!=null?' · '+money(i.totalUsd):'')+
+   (i.artwork?'\n    artwork '+i.artwork.key+' ('+i.artwork.width+'×'+i.artwork.height+')':''))),
+  line('Lumaprints order reference',p.reference),
+  line('Ship to',[[r.firstName,r.lastName].filter(Boolean).join(' '),r.addressLine1,r.addressLine2,r.city,r.state,r.zipCode,r.country].filter(Boolean).join(', ')),
+  line('Lumaprints price',money(c.lumaprintsQuoteUsd)+(c.approvedQuoteUsd!=null?' (approved '+money(c.approvedQuoteUsd)+')':'')+' · product + shipping as quoted live'),
+  line('Submission record',p.submission?p.submission.provider+' · '+p.submission.state:'none'),
+  ...((p.blockers||[]).length?['Blocked:',...p.blockers.map(b=>' • '+b)]:['No blockers.']),
+  ...((p.switches||[]).length?['Not authorized yet:',...p.switches.map(b=>' • '+b)]:['Authorized for this one order.'])
+ ].join('\n');
+}
+const SUPPLIER_LABELS={artelo:'Artelo',printshrimp:'PrintShrimp',lumaprints:'Lumaprints'};
+const SUPPLIER_SWITCHES={artelo:'ARTELO_FULFILLMENT_ENABLED',printshrimp:'PRINTSHRIMP_FULFILLMENT_ENABLED',lumaprints:'LUMAPRINTS_FULFILLMENT_ENABLED'};
 // mount(root, { receipt: () => '<receipt id>', report: (message, isError) => {} });
 // the handle's showArtelo(false) leaves only Diagnose, for orders another
 // supplier fulfills.
@@ -79,7 +93,9 @@ function mount(root,{receipt,report:pageReport}){
   '<button type="button" data-so="preview" data-artelo>Preview Artelo order</button>'+
   '<button type="button" data-so="verify" data-artelo>Check Artelo status</button>'+
   '<button type="button" data-so="ps-preview">Preview PrintShrimp order</button>'+
-  '<button type="button" data-so="ps-verify">Check PrintShrimp status</button></div>'+
+  '<button type="button" data-so="ps-verify">Check PrintShrimp status</button>'+
+  '<button type="button" data-so="lm-preview">Preview Lumaprints order</button>'+
+  '<button type="button" data-so="lm-verify">Check Lumaprints status</button></div>'+
   '<div data-so="status" role="status" aria-live="polite" style="font-size:13px;margin:4px 0"></div>'+
   '<pre data-so="out" hidden style="white-space:pre-wrap;background:#f6f5f0;padding:12px;border-radius:8px;font-size:13px;margin:8px 0"></pre>'+
   '<div data-so="submit-box" hidden><p data-so="submit-note" style="color:#835d2c;background:#f6edda;padding:10px 12px;border-radius:8px;font-size:13px"></p>'+
@@ -136,6 +152,19 @@ function mount(root,{receipt,report:pageReport}){
   el('confirm').placeholder='Type '+p.confirmation;
   report(p.ready?'Ready to submit this one order to PrintShrimp.':'Not ready to submit; see the list. Nothing was sent.',!p.ready&&p.blockers.length>0);
  }));
+ el('lm-preview').addEventListener('click',run(async id=>{
+  useSupplier('lumaprints');
+  report('Checking the order and asking Lumaprints for its product and price (no order is created)…');
+  const d=await api(path(id,'lumaprints-preview')),p=d.preview;
+  out(lumaprintsPreviewText(p));
+  el('submit-box').hidden=Boolean(p.blockers.length);
+  el('confirm').placeholder='Type '+p.confirmation;
+  report(p.ready?'Ready to submit this one order to Lumaprints.':'Not ready to submit; see the list. Nothing was sent.',!p.ready&&p.blockers.length>0);
+ }));
+ el('lm-verify').addEventListener('click',run(async id=>{
+  const d=await api(path(id,'lumaprints-verify'),{});
+  report(d.found?'Lumaprints has '+d.reference+' (order '+d.orderId+')'+(d.status?': '+d.status:'')+'.':(d.note||'Lumaprints has no order for this receipt.'));
+ }));
  el('ps-verify').addEventListener('click',run(async id=>{
   const d=await api(path(id,'printshrimp-verify'),{});
   report(d.found?'PrintShrimp has '+d.reference+' (order '+d.orderId+'): '+(d.status||'?')+' · '+(d.paid?'paid':'not paid yet: pay it in the PrintShrimp dashboard, or turn on Auto-pay')+
@@ -181,8 +210,9 @@ function mount(root,{receipt,report:pageReport}){
  const reset=()=>{el('status').textContent='';moveRecord=undefined;if(el('move-to'))el('move-to').value='';if(el('move-confirm')){el('move-confirm').value='';el('move-confirm').placeholder='';}el('out').hidden=true;el('out').textContent='';el('submit-box').hidden=true;el('dashboard').checked=false;el('confirm').value='';};
  const showArtelo=on=>{for(const b of root.querySelectorAll('[data-artelo]'))b.hidden=!on;if(!on)el('submit-box').hidden=true;};
  // Only the approved supplier's buttons (Diagnose always).
- const showSupplier=name=>{showArtelo(name==='artelo');el('ps-preview').hidden=name!=='printshrimp';el('ps-verify').hidden=name!=='printshrimp';};
+ const showSupplier=name=>{showArtelo(name==='artelo');el('ps-preview').hidden=name!=='printshrimp';el('ps-verify').hidden=name!=='printshrimp';
+  el('lm-preview').hidden=name!=='lumaprints';el('lm-verify').hidden=name!=='lumaprints';};
  return {reset,showArtelo,showSupplier};
 }
-window.SupplierOrderPanel={mount,diagnosisText,previewText,printShrimpPreviewText};
+window.SupplierOrderPanel={mount,diagnosisText,previewText,printShrimpPreviewText,lumaprintsPreviewText};
 })();
