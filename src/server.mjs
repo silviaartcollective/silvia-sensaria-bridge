@@ -1,6 +1,7 @@
 import { supplierArtworkLink, isSupplierArtworkPath, verifySupplierArtworkPath } from './supplier-artwork-link.mjs';
 import { planAddSize, addSizeToInventory } from './listing-add-size.mjs';
 import { checkRedoInput, createRedoRunner } from './listing-redo.mjs';
+import { previewLumaprintsOrder, submitLumaprintsOrderForReceipt, verifyLumaprintsSubmission } from './lumaprints-order-submission.mjs';
 import { renderListingRedoPage } from './listing-redo-page.mjs';
 import { SILVIA_SIZE_LABELS as ADD_SIZE_LABELS, silviaVariantSku as addSizeSku, retailPriceForProductKey as addSizePrice, productKeyFromVariationValues as addSizeKey, normalizeSize as addSizeNormalize, SILVIA_RETAIL_PRICE_LADDER_USD as ADD_SIZE_LADDER } from './variants.mjs';
 import { previewPrintShrimpOrder, submitPrintShrimpOrder, verifyPrintShrimpSubmission } from './printshrimp-order-submission.mjs';
@@ -4586,11 +4587,11 @@ const server = http.createServer(async (req, res) => {
   // diagnose and artelo-preview only read; artelo-submit sends ONE order and
   // needs the live switches, the receipt in SUPPLIER_SUBMISSION_ALLOWED_RECEIPTS
   // and a typed confirmation. Nothing here runs on its own.
-  const submissionRoute=url.pathname.match(/^\/api\/fulfillment-review\/([1-9]\d{0,19})\/(diagnose|artelo-preview|artelo-submit|artelo-verify|submission-resolve|printshrimp-preview|printshrimp-submit|printshrimp-verify)$/);
+  const submissionRoute=url.pathname.match(/^\/api\/fulfillment-review\/([1-9]\d{0,19})\/(diagnose|artelo-preview|artelo-submit|artelo-verify|submission-resolve|printshrimp-preview|printshrimp-submit|printshrimp-verify|lumaprints-preview|lumaprints-submit|lumaprints-verify)$/);
   if(submissionRoute){
     if(!requireAdminApi(req,res))return;
     const [,id,action]=submissionRoute;
-    const post=['artelo-submit','artelo-verify','submission-resolve','printshrimp-submit','printshrimp-verify'].includes(action);
+    const post=['artelo-submit','artelo-verify','submission-resolve','printshrimp-submit','printshrimp-verify','lumaprints-submit','lumaprints-verify'].includes(action);
     if(post!==(req.method==='POST'))return sendJson(res,405,{ok:false,error:'Method not allowed.'});
     if(post){
       const origin=String(req.headers.origin||'');
@@ -4607,6 +4608,7 @@ const server = http.createServer(async (req, res) => {
       if(action==='diagnose')return sendJson(res,200,{ok:true,diagnosis:await diagnoseOrder(id,{shopId,deps})});
       if(action==='artelo-verify')return sendJson(res,200,{ok:true,...await verifyArteloSubmission(id)});
       if(action==='printshrimp-verify')return sendJson(res,200,{ok:true,...await verifyPrintShrimpSubmission(id)});
+      if(action==='lumaprints-verify')return sendJson(res,200,{ok:true,...await verifyLumaprintsSubmission(id)});
       if(action==='submission-resolve')return sendJson(res,200,{ok:true,submission:await resolveSubmission(id,await readJsonBody(req))});
       // The live Etsy receipt: payment, shipping state and address as of now.
       const latest=await getShopReceipt({shopId,receiptId:id,keystring:session.keystring,
@@ -4622,6 +4624,15 @@ const server = http.createServer(async (req, res) => {
         delete preview._payload;delete preview._planSignature;
         return sendJson(res,200,{ok:true,preview});
       }
+      // Lumaprints (lumaprints-order-submission.mjs): each item's product and price
+      // looked up live, the artwork as this app's expiring link, sent once.
+      if(action==='lumaprints-preview'){
+        const preview=await previewLumaprintsOrder(id,{shopId,latestReceipt:latest,deps:printShrimpDeps});
+        delete preview._payload;
+        return sendJson(res,200,{ok:true,preview});
+      }
+      if(action==='lumaprints-submit')
+        return sendJson(res,200,{ok:true,submission:await submitLumaprintsOrderForReceipt(id,await readJsonBody(req),{shopId,latestReceipt:latest,deps:printShrimpDeps})});
       if(action==='printshrimp-submit')
         return sendJson(res,200,{ok:true,submission:await submitPrintShrimpOrder(id,await readJsonBody(req),{shopId,latestReceipt:latest,deps:printShrimpDeps})});
       if(action==='artelo-preview'){

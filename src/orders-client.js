@@ -129,7 +129,11 @@ async function openOrder(id){
   // The order goes to whichever supplier its recommendation names: Sensaria by
   // CSV, Artelo through the supplier-order panel, any other by hand.
   const plan=review.regularPlan||{};
-  const supplier=String(plan.supplier||'').toLowerCase();
+  // An order moved to another supplier (its panel's "Move this order") follows
+  // that supplier, not the recommendation it was made with.
+  const listed=orders.find(o=>String(o.receiptId)===String(id));
+  const assigned=listed?.supplierSource==='assigned'?String(listed.supplier||'').toLowerCase():'';
+  const supplier=assigned||String(plan.supplier||'').toLowerCase();
   const open=Boolean(supplier) && review.classification==='regular' &&
     ['awaiting_supplier_approval','approved_for_manual_order'].includes(review.status) &&
     !shipped && !receipt.was_canceled && !receipt.is_canceled;
@@ -137,13 +141,19 @@ async function openOrder(id){
   $('supplier-banner').classList.toggle('hidden',!open);
   $('sensaria-csv').classList.toggle('hidden',!sensaria);
   $('sensaria-csv').disabled=false;
-  $('supplier-name').textContent=open?String(plan.provider||supplier).toUpperCase():'';
+  $('supplier-name').textContent=open?String(assigned||plan.provider||supplier).toUpperCase():'';
+  const eyebrow=$('supplier-eyebrow');
+  if(eyebrow)eyebrow.textContent=assigned&&assigned!==String(plan.supplier||'').toLowerCase()?'Assigned fulfillment supplier (moved from '+String(plan.provider||plan.supplier||'the recommendation')+')':'Recommended fulfillment supplier';
   $('supplier-note').textContent=!open?'':sensaria
     ? 'Manual supplier order · Download the Sensaria CSV below and check artwork, variant and shipping before submitting'
     : artelo
       ? (review.status==='approved_for_manual_order'
         ? 'Approved · Preview the Artelo order below, then submit this one order once it is authorized in Render'
         : 'Approve this supplier on Fulfillment Review first, then preview and submit the Artelo order below')
+      : supplier==='lumaprints'
+        ? (assigned||review.status==='approved_for_manual_order'
+          ? 'Assigned · Preview the Lumaprints order below, then submit this one order once it is authorized in Render'
+          : 'Approve this supplier on Fulfillment Review first, then preview and submit the Lumaprints order below')
       : supplier==='printshrimp'
         ? (review.status==='approved_for_manual_order'
           ? 'Approved · Preview the PrintShrimp order below, then submit this one order once it is authorized in Render'

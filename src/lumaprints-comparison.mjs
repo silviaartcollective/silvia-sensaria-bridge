@@ -183,7 +183,8 @@ export async function scanLumaprintsComparisonRows({ rows = [], countryCode, key
       currency: best.productCurrency === best.shipCurrency ? best.productCurrency : 'mixed',
       productCost: best.usd.productUsd, shippingCost: best.usd.shippingUsd,
       basis: `Live Lumaprints product cost for ${best.sub.name} at exactly ${row?.size}" + "${best.method.name}" shipping cost to ${describeReferenceAddress(address)}. Currency: ${best.currencySource}.`,
-      meta: { subcategoryId: best.sub.id, productName: best.sub.name, category: best.sub.categoryName, material: best.sub.name,
+      // The option IDs and shipping method, so an order can be placed for exactly this product.
+      meta: { subcategoryId: best.sub.id, optionIds: best.chosen.map(o => Number(o.id)), shippingMethodName: best.method.name, productName: best.sub.name, category: best.sub.categoryName, material: best.sub.name,
         canvasThicknessInches: best.sub.thickness, size: sizeLabel(size), shape: shapeOf(size), customSize: true,
         options: best.chosen.map(o => `${o.group ? o.group + ': ' : ''}${o.name}`), frameColor: best.frame?.name || '',
         shippingMethod: best.method.name, deliveryDays: best.method.minDays != null ? { min: best.method.minDays, max: best.method.maxDays } : null,
