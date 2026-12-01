@@ -4738,13 +4738,16 @@ const server = http.createServer(async (req, res) => {
          (!lastAutoReviewPoll || Date.now()-Date.parse(lastAutoReviewPoll)>120000))
         void reconcileNewEtsyPaidOrders();
       const data=await listOrders();
-      // Every order names its supplier: the recommendation, else where it was
-      // sent (the submission record) or linked (Order Tracking).
-      const ledger=ledgerStore(),unknown=data.orders.filter(o=>!o.error&&!o.supplier);
-      for(let i=0;i<unknown.length;i+=8)await Promise.all(unknown.slice(i,i+8).map(async o=>{
+      // Every order names the supplier that has it: the one linked in Order
+      // Tracking (who is making it), else the one it was submitted to, else the
+      // recommendation. An order moved to another supplier shows that supplier.
+      const ledger=ledgerStore(),live=data.orders.filter(o=>!o.error);
+      for(let i=0;i<live.length;i+=8)await Promise.all(live.slice(i,i+8).map(async o=>{
         const [record,tracking]=await Promise.all([ledger.read(o.receiptId).catch(()=>null),readTrackingRecord(o.receiptId).catch(()=>null)]);
-        const supplier=record?.provider||tracking?.supplier||'';
-        if(supplier){o.supplier=supplier;o.supplierSource=record?.provider?'submitted':'tracking';}
+        const placed=record?.provider&&!['rejected','fulfilled_elsewhere'].includes(record.state)?record.provider:'';
+        if(o.supplier)o.recommendedSupplier=o.supplier;
+        if(tracking?.supplier){o.supplier=tracking.supplier;o.supplierSource='tracking';}
+        else if(placed){o.supplier=placed;o.supplierSource='submitted';}
       }));
       return sendJson(res,200,{ok:true,...data});
     }

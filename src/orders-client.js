@@ -77,11 +77,12 @@ function renderOrders(){
     const item=document.createElement('span');item.className='small';
     item.textContent=(o.items||[]).map(i=>i.title).filter(Boolean).join('; ')||'Item details unavailable';
     const status=document.createElement('span');status.className='tag';
-    const progress=o.status==='awaiting_supplier_approval'
+    // Who has the order comes first: linked in Order Tracking, or sent.
+    const progress=o.supplierSource==='tracking'?' · Linked in Order Tracking'
+      : o.status==='supplier_submitted'||o.supplierSource==='submitted'?' · Sent to supplier'
+      : o.status==='awaiting_supplier_approval'
       ? ' · Recommended: '+(o.supplier||'Available')
       : o.status==='approved_for_manual_order'?' · Approved for manual order'
-      : o.status==='supplier_submitted'||o.supplierSource==='submitted'?' · Sent to supplier'
-      : o.supplierSource==='tracking'?' · Linked in Order Tracking'
       : o.automaticRouting?.status==='manual_review'?' · Needs manual review'+((o.items||[]).length>1?' (more than one item)':'')
       : o.automaticRouting?.status==='retry'?' · Supplier retry pending'
       : candidate(o)?' · Custom candidate':' · Auto-checking supplier';
