@@ -106,9 +106,24 @@ export const listLumaprintsOptions = async (subcategoryId, { fetchImpl } = {}) =
   requireList(await lumaprintsRequest(`/products/subcategories/${encodeURIComponent(subcategoryId)}/options`, { fetchImpl }), 'options', 'options', 'optionGroups');
 
 // Product cost for one size with options (a read-only calculation).
+// Lumaprints' Product cost endpoint documents { subcategoryId, size: { width,
+// height }, options: [ids] } (not an order item's width/height and
+// orderItemOptions) and answers with a price per item; whether it takes one
+// item or a list is not settled, so a refused single item is asked once more
+// as a one-item list (both are read-only price checks).
 export async function getLumaprintsProductPrice({ subcategoryId, width, height, optionIds = [], fetchImpl } = {}) {
-  return lumaprintsRequest('/pricing/product', { method: 'POST', retry: true, fetchImpl,
-    body: { subcategoryId: Number(subcategoryId), width: Number(width), height: Number(height), orderItemOptions: optionIds.map(Number) } });
+  const item = { subcategoryId: Number(subcategoryId), size: { width: Number(width), height: Number(height) }, options: optionIds.map(Number) };
+  let response;
+  try { response = await lumaprintsRequest('/pricing/product', { method: 'POST', retry: true, fetchImpl, body: item }); }
+  catch (error) {
+    if (error?.status !== 400) throw error;
+    response = await lumaprintsRequest('/pricing/product', { method: 'POST', retry: true, fetchImpl, body: [item] });
+  }
+  const entry = Array.isArray(response) ? response[0] : (listOf(response, 'results', 'items')?.[0] ?? response);
+  // A list answer carries each item's own status (400 with the reason, e.g. a required frame style).
+  if (Number(entry?.status) >= 400)
+    throw new ProviderApiError(PROVIDER, 'bad-request', 'Lumaprints could not price this product: ' + String(entry.message || entry.error || 'HTTP ' + entry.status).slice(0, 300), { status: Number(entry.status) });
+  return entry;
 }
 
 // Shipping cost for one item to an address: the payload of an order without its file.
