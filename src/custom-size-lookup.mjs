@@ -73,7 +73,9 @@ function normalizeFrame(value) {
   if (/white/.test(text)) return 'White';
   if (/natural|oak/.test(text)) return 'Natural';
   if (/brown|dark|walnut/.test(text)) return 'Brown';
-  throw new Error('Frame must be Black, White, Natural or Brown.');
+  // Gold: Lumaprints' gold floating frame, Prodigi's antique gold (Sensaria has none).
+  if (/gold/.test(text)) return 'Gold';
+  throw new Error('Frame must be Black, White, Natural, Brown or Gold.');
 }
 
 function finishCode(frame) {
@@ -81,6 +83,7 @@ function finishCode(frame) {
   if (frame === 'White') return 'WHT';
   if (frame === 'Natural') return 'NAT';
   if (frame === 'Brown') return 'DWD';
+  if (frame === 'Gold') return 'GLD';
   return 'NONE';
 }
 
@@ -125,6 +128,9 @@ function sensariaItem(productCode, size, frame) {
 
 function sensariaRecord({ productCode, size, frame, countryCode }) {
   const item = sensariaItem(productCode, size, frame);
+  if (!item && frame === 'Gold') {
+    return providerRecord({ provider: 'Sensaria', status: 'not-offered', reason: 'Sensaria has no gold frame (black, white, natural or brown).' });
+  }
   if (!item) {
     return providerRecord({
       provider: 'Sensaria',
@@ -191,7 +197,7 @@ function prodigiAttributes(productCode, frame) {
   if (productCode === 'C') return { wrap: 'MirrorWrap' };
   if (productCode === 'FC') {
     return {
-      frameColour: frame === 'Brown' ? 'Brown' : frame
+      frameColour: frame === 'Gold' ? 'Antique gold' : frame === 'Brown' ? 'Brown' : frame
     };
   }
   return {};

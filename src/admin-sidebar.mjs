@@ -15,6 +15,7 @@ export const ADMIN_LINKS = Object.freeze([
   { href:'/pricing', label:'Pricing & Shipping' },
   { href:'/compare', label:'Supplier Comparison' },
   { href:'/custom-size', label:'Custom Size Lookup' },
+  { href:'/custom-listing', label:'Custom Order Listing' },
   { href:'/custom-orders', label:'Custom Orders' },
   { href:'/description-updater', label:'Description Updater' },
   { href:'/tracking', label:'Order Tracking' },

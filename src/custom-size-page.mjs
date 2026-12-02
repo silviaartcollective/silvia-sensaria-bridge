@@ -113,6 +113,7 @@ table.offer-table th{font-size:9px}
         <option>White</option>
         <option>Natural</option>
         <option>Brown</option>
+        <option>Gold</option>
       </select>
     </label>
     <button class="primary" id="lookup">Find best option</button>
