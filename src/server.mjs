@@ -1,3 +1,4 @@
+import { scanFirstPhotos, cropFirstPhotos, stopFirstPhotoJob, firstPhotoJobRunning, zoomedSinceSeconds } from './first-photo-crop.mjs';
 import { createConverterMapUpdater } from './converter-map-store.mjs';
 import { supplierArtworkLink, isSupplierArtworkPath, verifySupplierArtworkPath } from './supplier-artwork-link.mjs';
 import { planAddSize, addSizeToInventory } from './listing-add-size.mjs';
@@ -6147,12 +6148,48 @@ const server = http.createServer(async (req, res) => {
       'cache-control':'private, no-store','x-content-type-options':'nosniff'});
     return res.end(js);
   }
-  if(req.method==='GET' && (url.pathname==='/photo-replacer-client.js'||url.pathname==='/listing-redo-client.js')){
+  if(req.method==='GET' && (url.pathname==='/photo-replacer-client.js'||url.pathname==='/listing-redo-client.js'||url.pathname==='/first-photo-crop-client.js')){
     if(!requireAdminApi(req,res))return;
     const js=readFileSync(new URL('.'+url.pathname,import.meta.url),'utf8');
     res.writeHead(200,{'content-type':'application/javascript; charset=utf-8',
       'cache-control':'private, no-store','x-content-type-options':'nosniff'});
     return res.end(js);
+  }
+  // Listings → Replace a photo → Crop first photos (temporary, first-photo-crop.mjs).
+  if(url.pathname==='/api/first-photo-crop'||url.pathname.startsWith('/api/first-photo-crop/')){
+    if(!requireAdminApi(req,res))return;
+    if(req.method==='POST'&&crossSitePost(req))return sendJson(res,403,{ok:false,error:'Cross-site request blocked.'});
+    const JOB_KEY='settings/first-photo-crop/job.json';
+    const loadJob=async()=>{try{return await getJsonObject(JOB_KEY)}catch(error){if(isMissingR2Object(error))return null;throw error}};
+    const etsyArgs=async()=>{const s=await getEtsySession();return {shopId:s.shop.shop_id,keystring:s.keystring,sharedSecret:s.sharedSecret,accessToken:s.accessToken}};
+    const deps={loadJob,saveJob:job=>putJsonObject(JOB_KEY,job),pause:ms=>new Promise(resolve=>setTimeout(resolve,ms)),now:()=>Date.now(),
+      since:zoomedSinceSeconds(),listListings:photoReplacerDeps().listListings,
+      getImages:listingId=>withEtsyListingRetry(()=>photoReplacerImages(listingId),{attempts:4,baseDelayMs:400}),
+      fetchImage:etsyPhotoBuffer,zoom:buffer=>zoomForThumbnail(buffer),
+      uploadFirst:async({listingId,buffer,altText})=>{const args=await etsyArgs();
+        return withEtsyListingRetry(()=>uploadListingImage({...args,listingId,imageBuffer:buffer,filename:'photo-1.jpg',
+          contentType:'image/jpeg',rank:1,overwrite:true,altText}),{attempts:6,baseDelayMs:300});}};
+    try{
+      const action=url.pathname.slice('/api/first-photo-crop'.length);
+      if(req.method==='GET'&&action===''){
+        const job=await loadJob();
+        if(job&&!firstPhotoJobRunning()&&['scanning','cropping'].includes(job.status))job.status='stopped';
+        return sendJson(res,200,{ok:true,job,running:firstPhotoJobRunning(),since:new Date(deps.since*1000).toISOString()});
+      }
+      if(req.method!=='POST')return sendJson(res,405,{ok:false,error:'Method not allowed.'});
+      const body=await readJsonBody(req);
+      if(action==='/stop')return sendJson(res,200,{ok:true,stopping:stopFirstPhotoJob()});
+      const session=await getEtsySession();
+      if(!String(session.scope||'').split(/\s+/).includes('listings_w'))
+        return sendJson(res,403,{ok:false,error:'Reconnect Etsy: changing photos needs the listings_w permission.'});
+      if(action==='/scan'){void scanFirstPhotos(deps).catch(()=>{});return sendJson(res,202,{ok:true,running:true});}
+      if(action==='/crop'){
+        if(body.confirm!=='CROP FIRST PHOTOS')return sendJson(res,400,{ok:false,error:'Explicit confirmation is required: this changes photos on Etsy.'});
+        void cropFirstPhotos(deps,{listingIds:Array.isArray(body.listingIds)?body.listingIds:[]}).catch(()=>{});
+        return sendJson(res,202,{ok:true,running:true});
+      }
+      return sendJson(res,404,{ok:false,error:'Unknown action.'});
+    }catch(error){return sendJson(res,400,{ok:false,error:String(error?.message||error)})}
   }
   // Listings → Replace a photo: one photo swapped in every listing (see photo-replacer.mjs).
   if(url.pathname==='/api/photo-replacer'||url.pathname.startsWith('/api/photo-replacer/')){
