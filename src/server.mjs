@@ -2,6 +2,8 @@ import { createConverterMapUpdater } from './converter-map-store.mjs';
 import { supplierArtworkLink, isSupplierArtworkPath, verifySupplierArtworkPath } from './supplier-artwork-link.mjs';
 import { planAddSize, addSizeToInventory } from './listing-add-size.mjs';
 import { checkRedoInput, createRedoRunner } from './listing-redo.mjs';
+import { listingIdFrom, checkCustomRequest, planCustomListing } from './custom-listing.mjs';
+import { renderCustomListingPage } from './custom-listing-page.mjs';
 import { previewLumaprintsOrder, submitLumaprintsOrderForReceipt, verifyLumaprintsSubmission } from './lumaprints-order-submission.mjs';
 import { renderListingRedoPage } from './listing-redo-page.mjs';
 import { SILVIA_SIZE_LABELS as ADD_SIZE_LABELS, silviaVariantSku as addSizeSku, retailPriceForProductKey as addSizePrice, productKeyFromVariationValues as addSizeKey, normalizeSize as addSizeNormalize, SILVIA_RETAIL_PRICE_LADDER_USD as ADD_SIZE_LADDER } from './variants.mjs';
@@ -6062,6 +6064,73 @@ const server = http.createServer(async (req, res) => {
 
   // Silvia-only master listings: read existing Etsy records, never bulk-edit
   // automatically. The conversion queue is unchanged and remains embedded.
+  // Custom Order Listing: an Etsy draft for one buyer's custom request (custom-listing.mjs).
+  if(req.method==='GET' && url.pathname==='/custom-listing'){
+    if(!requireAdminPage(req,res,'/custom-listing'))return;
+    return sendHtml(res,200,renderCustomListingPage());
+  }
+  if(req.method==='GET' && url.pathname==='/custom-listing-client.js'){
+    if(!requireAdminApi(req,res))return;
+    res.writeHead(200,{'content-type':'application/javascript; charset=utf-8','cache-control':'private, no-store','x-content-type-options':'nosniff'});
+    return res.end(readFileSync(new URL('./custom-listing-client.js',import.meta.url),'utf8'));
+  }
+  if(req.method==='POST' && url.pathname==='/api/custom-listings'){
+    if(!requireAdminApi(req,res))return;
+    const origin=String(req.headers.origin||''),host=String(req.headers.host||'');
+    if(!host||(origin&&origin!==String(req.headers['x-forwarded-proto']||'https')+'://'+host)||req.headers['sec-fetch-site']==='cross-site')
+      return sendJson(res,403,{ok:false,error:'Cross-site request blocked.'});
+    try{
+      const input=await readJsonBody(req);
+      const sourceId=listingIdFrom(input.source);
+      const session=await getEtsySession({forceRefresh:input.preview!==true});
+      const shopId=session.shop.shop_id,args={keystring:session.keystring,sharedSecret:session.sharedSecret,accessToken:session.accessToken};
+      const source=await getListing({listingId:sourceId,...args});
+      if(Number(source?.shop_id)!==Number(shopId))return sendJson(res,403,{ok:false,error:'That listing is not in the connected Etsy shop.'});
+      const sourceInventory=await getListingInventory({listingId:sourceId,...args});
+      let artworkId=artworkIdFromSkus(source.skus);
+      if(!artworkId){try{artworkId=artworkIdFromInventory(sourceInventory)}catch{}}
+      const readiness=(sourceInventory.products||[]).flatMap(p=>p.offerings||[]).find(o=>o?.readiness_state_id)?.readiness_state_id||source.readiness_state_id||null;
+      const images=(await getEtsyListingImages({listingId:sourceId,...args})).slice().sort((a,b)=>Number(a.rank)-Number(b.rank));
+      const sourceInfo={listingId:sourceId,title:String(source.title||''),artworkId:artworkId||'',photos:images.length,
+        photo:images[0]?.url_570xN||images[0]?.url_fullxfull||''};
+      if(input.load===true)return sendJson(res,200,{ok:true,source:sourceInfo});
+      const request=checkCustomRequest(input);
+      const plan=planCustomListing({source,artworkId,request,readinessStateId:readiness});
+      if(input.preview===true)return sendJson(res,200,{ok:true,source:sourceInfo,plan:{title:plan.title,sku:plan.sku,tags:plan.tags,
+        descriptionStart:plan.description.slice(0,400),summary:plan.summary,problems:plan.problems,photos:images.length}});
+      if(input.confirm!=='CREATE CUSTOM LISTING')return sendJson(res,400,{ok:false,error:'Explicit confirmation is required to create the draft.'});
+      if(plan.problems.length)return sendJson(res,400,{ok:false,error:plan.problems.join(' ')});
+      if(!String(session.scope||'').split(/\s+/).includes('listings_w'))return sendJson(res,403,{ok:false,error:'Etsy listings_w permission is required.'});
+      // The draft, its one variation (the SKU and price), the source's attributes and photos.
+      const draft=await createDraftListing({shopId,listing:plan.listing,...args});
+      const listingId=Number(draft.listing_id),warnings=[];
+      await withEtsyListingRetry(()=>updateListingInventory({listingId,inventory:plan.inventory,...args}));
+      const variationIds=new Set((sourceInventory.products||[]).flatMap(p=>(p.property_values||[]).map(v=>Number(v.property_id))));
+      const properties=(await getListingProperties({shopId,listingId:sourceId,...args}).catch(()=>({results:[]})))?.results||[];
+      for(const property of properties){
+        if(variationIds.has(Number(property.property_id)))continue;
+        try{await updateListingProperty({shopId,listingId,propertyId:property.property_id,valueIds:property.value_ids,values:property.values,scaleId:property.scale_id,...args});}
+        catch(error){warnings.push('Attribute '+(property.property_name||property.property_id)+' was not copied.');}
+      }
+      let copied=0;
+      for(const [index,image] of images.entries()){
+        try{
+          const url=image.url_fullxfull||image.url_570xN;
+          // The source's full-size photo, as it is (no extra zoom on the first).
+          const response=await fetch(url,{signal:AbortSignal.timeout(30000)});if(!response.ok)throw Error('HTTP '+response.status);
+          const imageBuffer=Buffer.from(await response.arrayBuffer());
+          if(imageBuffer.length<1000)throw Error('the photo download was empty');
+          await withEtsyListingRetry(()=>uploadListingImage({shopId,listingId,imageBuffer,filename:'photo-'+(index+1)+'.jpg',
+            contentType:response.headers.get('content-type')||'image/jpeg',rank:index+1,overwrite:false,altText:String(image.alt_text||''),...args}),{attempts:6,baseDelayMs:200});
+          copied++;
+        }catch(error){warnings.push('Photo '+(index+1)+' was not copied: '+String(error?.message||error).slice(0,120));}
+      }
+      await putJsonObject('custom-listings/'+listingId+'.json',{listingId,sourceListingId:sourceId,artworkId,request,sku:plan.sku,
+        title:plan.title,createdAt:new Date().toISOString(),photos:copied});
+      return sendJson(res,200,{ok:true,listingId,sku:plan.sku,photos:copied,warnings,
+        editUrl:'https://www.etsy.com/your/shops/me/listing-editor/edit/'+listingId});
+    }catch(error){return sendJson(res,400,{ok:false,error:String(error?.message||error)});}
+  }
   // Redo listing: the Product Creator's page for a listing already on Etsy.
   if(req.method==='GET' && url.pathname==='/listings/redo'){
     if(!requireAdminPage(req,res,'/listings/redo'+url.search))return;

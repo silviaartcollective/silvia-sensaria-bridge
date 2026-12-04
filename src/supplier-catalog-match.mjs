@@ -51,6 +51,7 @@ export function finishFamily(value) {
   if (/white/.test(text)) return 'white';
   if (/natural|oak|beech|birch|light wood|maple/.test(text)) return 'natural';
   if (/brown|dark wood|walnut|espresso|mahogany|chestnut/.test(text)) return 'brown';
+  if (/gold/.test(text)) return 'gold';
   return text;
 }
 

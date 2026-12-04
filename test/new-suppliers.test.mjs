@@ -443,3 +443,13 @@ test('Lumaprints: product price uses its documented body, and a refused single i
     fetchImpl: async (url, init) => Array.isArray(JSON.parse(init.body)) ? json(200, [{ status: 400, message: 'A frame style option is required.' }]) : json(400, {}) }).catch(e => e);
   assert.match(refused.message, /could not price this product: A frame style option is required/);
 }));
+
+test('a gold frame is matched to a supplier\'s gold frame option', async () => {
+  const { chooseOptions } = await import('../src/lumaprints-comparison.mjs');
+  assert.equal(finishFamily('Gold'), 'gold');
+  assert.equal(finishFamily('Gold Floating Frame'), 'gold');
+  const options = [{ id: 1, name: 'Image Wrap', group: 'Canvas Border' }, { id: 21, name: 'Black Frame', group: 'Frame Color' }, { id: 24, name: 'Gold Frame', group: 'Frame Color' }];
+  const picked = chooseOptions('FC', options, finishFamily('Gold'));
+  assert.equal(picked.frame.id, 24);
+  assert.deepEqual(picked.chosen.map(o => o.id), [1, 24]);
+});
