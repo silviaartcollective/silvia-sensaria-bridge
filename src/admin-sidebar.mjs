@@ -1,40 +1,34 @@
 // One source of truth for the Silvia administrator sidebar.
 import { readFileSync } from 'node:fs';
-// The sidebar, in groups. A group with one link shows as a plain link; System
-// starts collapsed. `also`: other pages that belong to the link (shown as tabs
+// The sidebar: the everyday pages, then System (collapsed) for setup and
+// one-off tools. A group without a label, or with one link, shows plain links. `also`: other pages that belong to the link (shown as tabs
 // on those pages, see ADMIN_TABS), which keep it highlighted.
 export const ADMIN_GROUPS = Object.freeze([
-  { label:'', links:[{ href:'/', label:'Dashboard' }] },
-  { label:'Orders', links:[
-    { href:'/orders', label:'All Orders', also:['/fulfillment-review'] },
-    { href:'/custom-orders', label:'Custom Orders' },
-    { href:'/tracking', label:'Order Tracking' }] },
-  { label:'Listings', links:[
+  { label:'', links:[
+    { href:'/', label:'Dashboard' },
+    { href:'/orders', label:'Orders', also:['/custom-orders','/tracking','/fulfillment-review'] },
     { href:'/product-creator', label:'Product Creator' },
-    { href:'/daily-listings', label:'Daily Listings' },
-    { href:'/listing-reposter', label:'Listing Reposter' },
+    { href:'/daily-listings', label:'Daily Listings', also:['/listing-reposter'] },
     { href:'/listings', label:'Listings', also:['/listing-converter','/listings/redo'] },
     { href:'/custom-listing', label:'Custom Order Listing' },
-    { href:'/description-updater', label:'Description Updater' }] },
-  { label:'Pricing & Suppliers', links:[
     { href:'/pricing', label:'Pricing & Shipping' },
     { href:'/compare', label:'Supplier Comparison' },
     { href:'/custom-size', label:'Custom Size Lookup' },
-    { href:'/shipping-profile', label:'Shipping', also:['/international-shipping'] }] },
-  { label:'Money & Data', links:[
     { href:'/listing-fees', label:'Fees & Expenses' },
-    { href:'/shop-data', label:'Shop Data' }] },
-  { label:'', links:[{ href:'/artwork-library', label:'Artwork', also:['/artwork-files'] }] },
+    { href:'/artwork-library', label:'Artwork', also:['/artwork-files'] }] },
   { label:'System', collapsed:true, links:[
     { href:'/readiness', label:'System Readiness' },
-    { href:'/test-order', label:'Test Order' },
-    { href:'/#mappings', label:'Product SKUs' }] }
+    { href:'/shipping-profile', label:'Shipping', also:['/international-shipping'] },
+    { href:'/shop-data', label:'Shop Data' },
+    { href:'/description-updater', label:'Description Updater' },
+    { href:'/test-order', label:'Test Order' }] }
 ]);
 export const LOGOUT_LINK = Object.freeze({ href:'/logout', label:'Log out' });
 export const ADMIN_LINKS = Object.freeze([...ADMIN_GROUPS.flatMap(group=>group.links), LOGOUT_LINK]);
 // Pages merged under one sidebar link: tabs at the top of each of them.
 export const ADMIN_TABS = Object.freeze([
-  [{ href:'/orders', label:'All orders' }, { href:'/fulfillment-review', label:'Fulfillment review' }],
+  [{ href:'/orders', label:'All orders' }, { href:'/custom-orders', label:'Custom orders' }, { href:'/tracking', label:'Tracking' }, { href:'/fulfillment-review', label:'Fulfillment review' }],
+  [{ href:'/daily-listings', label:'Daily listings' }, { href:'/listing-reposter', label:'Listing reposter' }],
   [{ href:'/artwork-library', label:'Library' }, { href:'/artwork-files', label:'Download files' }],
   [{ href:'/shipping-profile', label:'Shipping profile' }, { href:'/international-shipping', label:'International planner' }]
 ]);
