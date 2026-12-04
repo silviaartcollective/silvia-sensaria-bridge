@@ -10,17 +10,23 @@ export function thumbnailZoomPercent(env = process.env) {
   return Number.isFinite(value) ? Math.min(50, Math.max(0, value)) : 15;
 }
 
-// The image zoomed in by `percent` (15: 15% closer), same width and height, JPEG.
-export async function zoomForThumbnail(buffer, { percent = thumbnailZoomPercent() } = {}) {
+// The image zoomed in by `percent` (15: 15% closer), JPEG. Same width and
+// height, unless `maxSide` is given: then its longer side is at most that
+// (a 6000-pixel photo decoded at full size needs several hundred MB).
+export async function zoomForThumbnail(buffer, { percent = thumbnailZoomPercent(), maxSide = 0 } = {}) {
   if (!(percent > 0)) return buffer;
-  const image = sharp(buffer, { limitInputPixels: false }).rotate();
-  const { width, height } = await image.metadata();
+  const image = sharp(buffer, { limitInputPixels: false, sequentialRead: true }).rotate();
+  const meta = await image.metadata();
+  // EXIF orientations 5-8 swap width and height.
+  const turned = meta.orientation >= 5;
+  const width = turned ? meta.height : meta.width, height = turned ? meta.width : meta.height;
   if (!width || !height) return buffer;
   const scale = 1 + percent / 100;
   const cropWidth = Math.max(1, Math.round(width / scale)), cropHeight = Math.max(1, Math.round(height / scale));
+  const shrink = maxSide > 0 ? Math.min(1, maxSide / Math.max(width, height)) : 1;
   return image
     .extract({ left: Math.floor((width - cropWidth) / 2), top: Math.floor((height - cropHeight) / 2), width: cropWidth, height: cropHeight })
-    .resize(width, height, { kernel: sharp.kernel.lanczos3 })
+    .resize(Math.max(1, Math.round(width * shrink)), Math.max(1, Math.round(height * shrink)), { kernel: sharp.kernel.lanczos3 })
     .jpeg({ quality: 92, chromaSubsampling: '4:4:4' })
     .toBuffer();
 }
