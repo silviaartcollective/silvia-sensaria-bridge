@@ -1,3 +1,4 @@
+import { createConverterMapUpdater } from './converter-map-store.mjs';
 import { supplierArtworkLink, isSupplierArtworkPath, verifySupplierArtworkPath } from './supplier-artwork-link.mjs';
 import { planAddSize, addSizeToInventory } from './listing-add-size.mjs';
 import { checkRedoInput, createRedoRunner } from './listing-redo.mjs';
@@ -358,6 +359,21 @@ function priceSyncPlanForInventory(inventory) {
   };
 }
 
+// One listing of this shop if it is active or a draft, else null: read alone,
+// not with the whole shop (once per painting, which with many paintings queued
+// ran into Etsy's rate limit).
+async function activeOrDraftShopListing(session, listingId) {
+  let listing;
+  try {
+    listing = await getListing({ listingId, keystring: session.keystring, sharedSecret: session.sharedSecret, accessToken: session.accessToken });
+  } catch (error) {
+    if (/\((404|410)\)/.test(String(error?.message))) return null;
+    throw error;
+  }
+  if (Number(listing?.shop_id) !== Number(session.shop.shop_id)) return null;
+  return ['active', 'draft'].includes(String(listing.state)) ? listing : null;
+}
+
 async function allShopListingsForPriceSync(session) {
   const shopArgs = {
     shopId: session.shop.shop_id,
@@ -470,6 +486,11 @@ async function loadListingConverterMap() {
     return { version: 1, listings: {} };
   }
 }
+
+const updateListingConverterMap=createConverterMapUpdater({
+  read:async()=>{try{return await getJsonObject(LISTING_CONVERTER_MAP_KEY)}catch(error){if(isMissingR2Object(error))return null;throw error}},
+  save:map=>saveListingConverterMap(map)
+});
 
 async function saveListingConverterMap(map) {
   const next = {
@@ -1348,15 +1369,16 @@ async function repostTemplate({listing,inventory,properties},{style='',artworkId
 // A reposted listing that the converter linked to its artwork stays linked:
 // the new listing takes the old one's place in the converter map.
 async function relinkReposted(oldId,newId){
-  const mapping=await loadListingConverterMap(),source=mapping.listings?.[String(oldId)];
-  if(!(source?.status==='converted'&&source.artworkId))return;
+  await updateListingConverterMap(mapping=>{
+  const source=mapping.listings?.[String(oldId)];
+  if(!(source?.status==='converted'&&source.artworkId))return false;
   const nextId=String(newId),other=mapping.listings[nextId];
   if(other&&other.artworkId!==source.artworkId)
     throw new Error('Replacement is already mapped to another artwork. Review Etsy listing manually.');
   mapping.listings[nextId]={...source,listingId:Number(nextId),status:'converted',
     replacedFromListingId:Number(oldId),repostedAt:new Date().toISOString()};
   mapping.listings[String(oldId)]={...source,status:'reposted',replacedByListingId:Number(nextId)};
-  await saveListingConverterMap(mapping);
+  });
 }
 // SEO for a listing reposted with new mockups: ChatGPT's title, tags, style and
 // description; the listing keeps its shop section.
@@ -2766,19 +2788,21 @@ async function performListingConversion(body){
         await ensureConverterListingSeo(session,listingId,recoveryDescription,
           Number(recoveryListing.shop_section_id)||null);
         if(reconvert){
-          const historical=Array.isArray(prior.reconversionHistory)?prior.reconversionHistory:[];
-          if(!historical.some(entry=>entry.revision===body.revision)){
+          const latest=await updateListingConverterMap(map=>{
+            const current=map.listings[String(listingId)]||prior;
+            const historical=Array.isArray(current.reconversionHistory)?current.reconversionHistory:[];
+            if(historical.some(entry=>entry.revision===body.revision))return false;
             const when=manifest.lastArtworkReconversion?.activatedAt||new Date().toISOString();
-            mapBefore.listings[String(listingId)]={
-              ...prior,lastReconvertedAt:when,
-              reconversionCount:Math.max(0,Number(prior.reconversionCount)||0)+1,
+            map.listings[String(listingId)]={
+              ...current,lastReconvertedAt:when,
+              reconversionCount:Math.max(0,Number(current.reconversionCount)||0)+1,
               reconversionHistory:[...historical,{at:when,artworkId,
                 enabledVariants:enabled.length,revision:body.revision,
                 masterKey:manifest.master.key}].slice(-10),
               cropJobId:manifest.cropWorkerJobId
             };
-            await saveListingConverterMap(mapBefore);
-          }
+          });
+          mapBefore.listings[String(listingId)]=latest.listings[String(listingId)]||prior;
         }
         return conversionReply(200,{ok:true,verified:true,recovered:true,
           listingId,artworkId,enabledVariants:enabled.length,
@@ -2825,8 +2849,7 @@ async function performListingConversion(body){
         });
       }
 
-      const listings = await allShopListingsForPriceSync(session);
-      const listing = listings.find(item => Number(item.listing_id) === listingId);
+      const listing = await activeOrDraftShopListing(session, listingId);
       if (!listing) {
         return conversionReply(404, { ok: false, error: 'The Etsy listing is no longer active or draft.' });
       }
@@ -2851,7 +2874,7 @@ async function performListingConversion(body){
       if(expectedDescription.length>13000)
         throw Error('Corrected Etsy description exceeds 13,000 characters.');
       if(!reconvert&&!savedDescription){
-        const snapshotMap=await loadListingConverterMap();
+        await updateListingConverterMap(snapshotMap=>{
         const current=snapshotMap.listings?.[String(listingId)];
         if(!current||current.artworkId!==artworkId||current.status!=='reserved')
           throw Error('Conversion reservation changed before the description could be backed up.');
@@ -2859,7 +2882,7 @@ async function performListingConversion(body){
           ...current,originalDescription,originalShopSectionId,
           descriptionCapturedAt:new Date().toISOString()
         };
-        await saveListingConverterMap(snapshotMap);
+        });
       }
 
       const currentInventory = await getListingInventory({
@@ -2983,8 +3006,7 @@ async function performListingConversion(body){
         });
       }
 
-      const converterMap = await loadListingConverterMap();
-      converterMap.listings ||= {};
+      const converterMap = await updateListingConverterMap(converterMap=>{
       const saved = converterMap.listings[String(listingId)] || prior;
       const finishedAt = new Date().toISOString();
       converterMap.listings[String(listingId)] = {
@@ -3007,7 +3029,7 @@ async function performListingConversion(body){
         cropJobId,
         enabledVariants: variantInventory.enabledCount
       };
-      await saveListingConverterMap(converterMap);
+      });
 
       return conversionReply(200, {
         ok: true,
@@ -3025,6 +3047,23 @@ async function performListingConversion(body){
         reconversionCount: converterMap.listings[String(listingId)].reconversionCount || 0
       });
 
+}
+// A converter painting whose crops just finished joins the Etsy conversion
+// queue here, on the server: with many paintings queued the crops take a long
+// time, and the page that started them may be closed, reloaded or asleep by
+// then (the page's own request after the crops reuses this queued job).
+async function queueConverterAfterCrop(artworkId,cropJobId){
+ try{
+  const manifest=await loadArtworkManifest(artworkId);
+  if(manifest?.sourceSystem!=='gelato-listing-converter')return;
+  if(manifest.cropWorkerJobId&&manifest.cropWorkerJobId!==cropJobId)return;
+  if(!manifest.fulfillmentRatiosReady)return;
+  const listingId=Number(manifest.sourceEtsyListingId);
+  const entry=(await loadListingConverterMap()).listings?.[String(listingId)];
+  if(entry?.status!=='reserved'||entry.artworkId!==artworkId)return;
+  await enqueueConversion({listingId,artworkId});
+  void runPendingListingConversions();
+ }catch(error){console.warn('[Etsy converter] queueing '+artworkId+' after its crops:',error.message)}
 }
 let converterRunning=false;
 async function runPendingListingConversions(){
@@ -4071,6 +4110,7 @@ const server = http.createServer(async (req, res) => {
           assets
         }).catch(() => {});
         recordCropWorkerHeartbeat({ workerId, busy: false });
+        if (!currentJob.size && !isStagedCropJob(currentJob)) void queueConverterAfterCrop(currentJob.artworkId, currentJob.id);
         return sendJson(res, 200, { ok: true, job });
       } catch (error) {
         return sendJson(res, 400, { ok: false, error: error?.message || String(error) });
@@ -6450,13 +6490,12 @@ const server = http.createServer(async (req, res) => {
       const activated=await activateConverterArtworkRevision({
        shopId,listingId,artworkId,revision:String(body.revision)
       });
-      const latestMap=await loadListingConverterMap();
-      const entry=latestMap.listings?.[String(listingId)];
-      if(entry&&!activated.alreadyActive){
+      if(!activated.alreadyActive)await updateListingConverterMap(latestMap=>{
+       const entry=latestMap.listings?.[String(listingId)];
+       if(!entry)return false;
        entry.artworkReplacedAt=new Date().toISOString();
        entry.artworkReplacementCount=Number(entry.artworkReplacementCount||0)+1;
-       await saveListingConverterMap(latestMap);
-      }
+      });
       // The replaced master gets a new original.
       if(!activated.alreadyActive)queueOriginal(artworkId);
       return sendJson(res,200,{ok:true,...activated});
@@ -6493,8 +6532,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      const listings = await allShopListingsForPriceSync(session);
-      const listing = listings.find(item => Number(item.listing_id) === listingId);
+      const listing = await activeOrDraftShopListing(session, listingId);
       if (!listing) {
         return sendJson(res, 404, { ok: false, error: 'That Etsy listing was not found in the Silvia shop.' });
       }
@@ -6554,16 +6592,16 @@ const server = http.createServer(async (req, res) => {
       manifest.sourceSystem = 'gelato-listing-converter';
       await saveArtworkManifest(manifest);
 
-      converterMap.listings ||= {};
-      converterMap.listings[String(listingId)] = {
-        listingId,
-        title: String(listing.title || ''),
-        artworkId: reservation.artworkId,
-        status: 'reserved',
-        orientation: manifest.orientation,
-        reservedAt: new Date().toISOString()
-      };
-      await saveListingConverterMap(converterMap);
+      await updateListingConverterMap(map=>{
+        map.listings[String(listingId)] = {
+          listingId,
+          title: String(listing.title || ''),
+          artworkId: reservation.artworkId,
+          status: 'reserved',
+          orientation: manifest.orientation,
+          reservedAt: new Date().toISOString()
+        };
+      });
 
       return sendJson(res, 201, {
         ok: true,
