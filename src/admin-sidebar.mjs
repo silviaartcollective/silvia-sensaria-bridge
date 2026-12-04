@@ -1,33 +1,43 @@
 // One source of truth for the Silvia administrator sidebar.
 import { readFileSync } from 'node:fs';
-export const ADMIN_LINKS = Object.freeze([
-  { href:'/', label:'Dashboard' },
-  { href:'/readiness', label:'System Readiness' },
-  { href:'/product-creator', label:'Product Creator' },
-  { href:'/daily-listings', label:'Daily Listings' },
-  { href:'/listing-reposter', label:'Listing Reposter' },
-  { href:'/listing-fees', label:'Fees & Expenses' },
-  { href:'/listings', label:'Listings' },
-  { href:'/shop-data', label:'Shop Data' },
-  { href:'/artwork-files', label:'Artwork Files' },
-  { href:'/shipping-profile', label:'Shipping Profile' },
-  { href:'/international-shipping', label:'International Shipping Planner' },
-  { href:'/pricing', label:'Pricing & Shipping' },
-  { href:'/compare', label:'Supplier Comparison' },
-  { href:'/custom-size', label:'Custom Size Lookup' },
-  { href:'/custom-listing', label:'Custom Order Listing' },
-  { href:'/custom-orders', label:'Custom Orders' },
-  { href:'/description-updater', label:'Description Updater' },
-  { href:'/tracking', label:'Order Tracking' },
-  { href:'/test-order', label:'Test Order' },
-  { href:'/orders', label:'All Orders' },
-  { href:'/fulfillment-review', label:'Fulfillment Review' },
-  { href:'/artwork-library', label:'Artwork Library' },
-  { href:'/#mappings', label:'Product SKUs' },
-  { href:'/etsy/status', label:'Etsy Status' },
-  { href:'/r2/status', label:'R2 Status' },
-  { href:'/logout', label:'Log out' }
+// The sidebar: the everyday pages, then System (collapsed) for setup and
+// one-off tools. A group without a label, or with one link, shows plain links. `also`: other pages that belong to the link (shown as tabs
+// on those pages, see ADMIN_TABS), which keep it highlighted.
+export const ADMIN_GROUPS = Object.freeze([
+  { label:'', links:[
+    { href:'/', label:'Dashboard' },
+    { href:'/orders', label:'Orders', also:['/custom-orders','/tracking','/fulfillment-review'] },
+    { href:'/product-creator', label:'Product Creator' },
+    { href:'/daily-listings', label:'Daily Listings', also:['/listing-reposter'] },
+    { href:'/listings', label:'Listings', also:['/listing-converter','/listings/redo'] },
+    { href:'/custom-listing', label:'Custom Order Listing' },
+    { href:'/pricing', label:'Pricing & Shipping' },
+    { href:'/compare', label:'Supplier Comparison' },
+    { href:'/custom-size', label:'Custom Size Lookup' },
+    { href:'/listing-fees', label:'Fees & Expenses' },
+    { href:'/artwork-library', label:'Artwork', also:['/artwork-files'] }] },
+  { label:'System', collapsed:true, links:[
+    { href:'/readiness', label:'System Readiness' },
+    { href:'/shipping-profile', label:'Shipping', also:['/international-shipping'] },
+    { href:'/shop-data', label:'Shop Data' },
+    { href:'/description-updater', label:'Description Updater' },
+    { href:'/test-order', label:'Test Order' }] }
 ]);
+export const LOGOUT_LINK = Object.freeze({ href:'/logout', label:'Log out' });
+export const ADMIN_LINKS = Object.freeze([...ADMIN_GROUPS.flatMap(group=>group.links), LOGOUT_LINK]);
+// Pages merged under one sidebar link: tabs at the top of each of them.
+export const ADMIN_TABS = Object.freeze([
+  [{ href:'/orders', label:'All orders' }, { href:'/custom-orders', label:'Custom orders' }, { href:'/tracking', label:'Tracking' }, { href:'/fulfillment-review', label:'Fulfillment review' }],
+  [{ href:'/daily-listings', label:'Daily listings' }, { href:'/listing-reposter', label:'Listing reposter' }],
+  [{ href:'/artwork-library', label:'Library' }, { href:'/artwork-files', label:'Download files' }],
+  [{ href:'/shipping-profile', label:'Shipping profile' }, { href:'/international-shipping', label:'International planner' }]
+]);
+// The sidebar link a page belongs to.
+export function sidebarHrefFor(path) {
+  const clean=String(path||'/').split('?')[0];
+  for (const link of ADMIN_LINKS) if (link.href===clean || link.also?.includes(clean)) return link.href;
+  return clean;
+}
 
 function escapeHtml(str) {
   return String(str).replaceAll('&','&amp;').replaceAll('<','&lt;')
@@ -39,23 +49,34 @@ export function extractActiveAdminPath(html) {
   const reverse = String(html).match(/<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*\bclass\s*=\s*["'][^"']*\bnav\b[^"']*\bactive\b[^"']*["']/i);
   return reverse?.[1] || '/';
 }
+function navLink({href,label},active) {
+  const selected=href===active;
+  return '<a class="nav shared-nav-link'+(selected?' active is-current':'')+
+    '" href="'+escapeHtml(href)+'"'+(selected?' aria-current="page"':'')+'>'+escapeHtml(label)+'</a>';
+}
 export function renderAdminSidebar(activePath='/') {
-  const path=String(activePath).split('?')[0];
-  const active=path==='/listing-converter'?'/listings':path;
-  const nav=ADMIN_LINKS.map(({href,label}) => {
-    const selected=href===active;
-    const diagnostic=href==='/etsy/status'||href==='/r2/status';
-    return '<a class="nav shared-nav-link'+(selected?' active is-current':'')+
-      '" href="'+escapeHtml(href)+'"'+(selected?' aria-current="page"':'')+
-      (diagnostic?' target="_blank" rel="noopener noreferrer"':'')+
-      '>'+escapeHtml(label)+'</a>';
-  }).join('\n');
+  const active=sidebarHrefFor(activePath);
+  const nav=ADMIN_GROUPS.map(group=>{
+    const links=group.links.map(link=>navLink(link,active)).join('\n');
+    if (!group.label || group.links.length===1) return links;
+    const here=group.links.some(link=>link.href===active);
+    return '<details class="shared-nav-group" data-group="'+escapeHtml(group.label)+'"'+(here||!group.collapsed?' open':'')+
+      (here?' data-current':'')+'><summary>'+escapeHtml(group.label)+'</summary><div class="shared-nav-items">'+links+'</div></details>';
+  }).join('\n')+'\n'+navLink(LOGOUT_LINK,active);
   return '<aside class="shared-admin-sidebar app-sidebar" aria-label="Admin navigation">'+
     '<div class="shared-admin-brand">Silvia<br>Fulfillment'+
     '<small>Etsy → Sensaria</small></div>'+
     '<nav class="shared-admin-nav" aria-label="All dashboard pages">'+nav+'</nav>'+
     '<div class="shared-admin-foot"><button type="button" class="shared-theme-toggle" data-theme-toggle aria-pressed="false">☾ Dark mode</button>Silvia Art Collective<br>Private fulfillment service</div>'+
     '</aside>';
+}
+// The tabs of a merged page (empty for other pages).
+export function renderAdminTabs(activePath) {
+  const clean=String(activePath||'').split('?')[0];
+  const set=ADMIN_TABS.find(tabs=>tabs.some(tab=>tab.href===clean));
+  if (!set) return '';
+  return '<nav class="shared-page-tabs" aria-label="Related pages">'+set.map(tab=>'<a href="'+escapeHtml(tab.href)+'"'+
+    (tab.href===clean?' class="is-current" aria-current="page"':'')+'>'+escapeHtml(tab.label)+'</a>').join('')+'</nav>';
 }
 
 const STYLE = [
@@ -67,6 +88,18 @@ const STYLE = [
   'aside.shared-admin-sidebar .shared-nav-link{display:block!important;width:100%;box-sizing:border-box;color:#cdd1c7!important;background:transparent;padding:11px 12px!important;border:0!important;border-radius:9px!important;text-align:left;text-decoration:none!important;font:14px/1.3 system-ui,sans-serif!important;font-weight:400!important;white-space:normal!important;word-break:normal;min-height:40px;box-shadow:none!important}',
   'aside.shared-admin-sidebar .shared-nav-link:hover,aside.shared-admin-sidebar .shared-nav-link:focus-visible,aside.shared-admin-sidebar .shared-nav-link.is-current{color:#fff!important;background:#373b33!important}',
   'aside.shared-admin-sidebar .shared-nav-link.is-current{font-weight:650!important}',
+  'aside.shared-admin-sidebar details.shared-nav-group{margin:6px 0 0}',
+  'aside.shared-admin-sidebar details.shared-nav-group>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;padding:8px 12px 4px;color:#8f9688;font:600 11px/1.3 system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;border-radius:7px}',
+  'aside.shared-admin-sidebar details.shared-nav-group>summary::-webkit-details-marker{display:none}',
+  'aside.shared-admin-sidebar details.shared-nav-group>summary::after{content:"▾";font-size:12px;transition:transform .15s}',
+  'aside.shared-admin-sidebar details.shared-nav-group:not([open])>summary::after{transform:rotate(-90deg)}',
+  'aside.shared-admin-sidebar details.shared-nav-group>summary:hover,aside.shared-admin-sidebar details.shared-nav-group>summary:focus-visible{color:#e6e9e1}',
+  'aside.shared-admin-sidebar .shared-nav-items{display:grid;gap:3px;margin-top:3px}',
+  'aside.shared-admin-sidebar .shared-nav-items .shared-nav-link{min-height:36px;padding:9px 12px!important}',
+  '.shared-page-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 18px;padding:4px;border:1px solid #dcd8cf;border-radius:11px;width:max-content;max-width:100%;box-sizing:border-box}',
+  '.shared-page-tabs a{padding:8px 14px;border-radius:8px;color:inherit;text-decoration:none;font:600 13px/1.2 system-ui,sans-serif;opacity:.75}',
+  '.shared-page-tabs a:hover{opacity:1}',
+  '.shared-page-tabs a.is-current{background:#313c32;color:#fff;opacity:1}',
   'aside.shared-admin-sidebar .shared-admin-foot{flex:none;margin-top:25px;padding-top:18px;color:#aeb3a8;font:12px/1.5 system-ui,sans-serif}',
   'aside.shared-admin-sidebar .shared-theme-toggle{display:block;width:100%;box-sizing:border-box;margin:0 0 14px;padding:9px 12px;border:1px solid #4a4f45;border-radius:9px;background:transparent;color:#e6e9e1;font:600 13px/1.2 system-ui,sans-serif;text-align:left;cursor:pointer}',
   'aside.shared-admin-sidebar .shared-theme-toggle:hover,aside.shared-admin-sidebar .shared-theme-toggle:focus-visible{background:#373b33;color:#fff}',
@@ -88,6 +121,16 @@ const STYLE = [
 
 const MOBILE_CONTROLS = '<button type="button" class="shared-sidebar-mobile-toggle" aria-label="Open navigation menu" aria-expanded="false" aria-controls="admin-navigation">☰ Menu</button>'+
 '<button type="button" class="shared-sidebar-backdrop" aria-label="Close navigation menu" tabindex="-1"></button>';
+
+// Which groups are open is remembered on this computer; the current page's
+// group always opens.
+const GROUP_SCRIPT = '<script id="shared-sidebar-groups-script">'+
+  '(()=>{const KEY="adminNavGroups";let saved={};try{saved=JSON.parse(localStorage.getItem(KEY)||"{}")||{}}catch{}'+
+  'for(const d of document.querySelectorAll("aside.shared-admin-sidebar details.shared-nav-group")){'+
+  'const name=d.dataset.group;if(!d.hasAttribute("data-current")&&typeof saved[name]==="boolean")d.open=saved[name];'+
+  'd.addEventListener("toggle",()=>{saved[name]=d.open;try{localStorage.setItem(KEY,JSON.stringify(saved))}catch{}});}'+
+  'const cur=document.querySelector("aside.shared-admin-sidebar .is-current");if(cur&&cur.scrollIntoView)cur.scrollIntoView({block:"nearest"});'+
+  '})();</script>';
 
 const AUTO_WORKER_SCRIPT = '<script id="shared-worker-auto-script" defer src="/assets/crop-worker-auto.js"></script>';
 
@@ -126,5 +169,6 @@ export function decorateAdminHtml(html) {
     .replace(aside,renderAdminSidebar(active))
     .replace(/<\/head>/i,STYLE+'</head>')
     .replace(/<body([^>]*)>/i,(_m,attrs)=>'<body'+attrs+'>'+MOBILE_CONTROLS)
-    .replace(/<\/body>/i,MOBILE_SCRIPT+AUTO_WORKER_SCRIPT+'</body>');
+    .replace(/<main\b[^>]*>/i,match=>match+renderAdminTabs(active))
+    .replace(/<\/body>/i,MOBILE_SCRIPT+GROUP_SCRIPT+AUTO_WORKER_SCRIPT+'</body>');
 }

@@ -20,7 +20,7 @@ test('Gelato converter updates canvas thickness but preserves existing Etsy SEO 
  assert.match(source,/const expectedDescription=reviseCanvasThickness\(originalDescription\)/);
  assert.match(source,/await ensureConverterListingSeo\(session,listingId,expectedDescription,originalShopSectionId\)/);
  assert.match(source,/originalDescription,originalShopSectionId/);
- assert.match(source,/await saveListingConverterMap\(snapshotMap\)/);
+ assert.match(source,/await updateListingConverterMap\(snapshotMap=>/);
  const etsy=read('src/etsy.mjs');
  assert.match(etsy,/export async function getListing\(/);
 });
