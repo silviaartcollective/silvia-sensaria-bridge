@@ -103,7 +103,8 @@ export function cropFirstPhotos(deps, { listingIds }) {
         }
       } catch (error) { item.status = 'failed'; item.error = String(error?.message || error).slice(0, 200); job.failed++; }
       await deps.saveJob(job);
-      await deps.pause(300);
+      // A pause between photos lets the memory of the last one be freed.
+      await deps.pause(1500);
     }
     if (job.status === 'cropping') job.status = 'done';
     job.finishedAt = new Date(deps.now()).toISOString();

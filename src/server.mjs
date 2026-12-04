@@ -6165,7 +6165,10 @@ const server = http.createServer(async (req, res) => {
     const deps={loadJob,saveJob:job=>putJsonObject(JOB_KEY,job),pause:ms=>new Promise(resolve=>setTimeout(resolve,ms)),now:()=>Date.now(),
       since:zoomedSinceSeconds(),listListings:photoReplacerDeps().listListings,
       getImages:listingId=>withEtsyListingRetry(()=>photoReplacerImages(listingId),{attempts:4,baseDelayMs:400}),
-      fetchImage:etsyPhotoBuffer,zoom:buffer=>zoomForThumbnail(buffer),
+      fetchImage:etsyPhotoBuffer,
+      // At most 3000 pixels on the long side (Etsy's own recommended size): a
+      // full-size photo decoded whole ran the server out of memory.
+      zoom:buffer=>zoomForThumbnail(buffer,{maxSide:3000}),
       uploadFirst:async({listingId,buffer,altText})=>{const args=await etsyArgs();
         return withEtsyListingRetry(()=>uploadListingImage({...args,listingId,imageBuffer:buffer,filename:'photo-1.jpg',
           contentType:'image/jpeg',rank:1,overwrite:true,altText}),{attempts:6,baseDelayMs:300});}};
