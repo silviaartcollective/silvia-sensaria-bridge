@@ -216,7 +216,7 @@ async function finalize(){
 }
 $('scan').addEventListener('click',()=>run(scan));
 $('by-id').addEventListener('click',()=>run(async()=>{
- const id=$('lookup').value.trim();if(!/^[1-9]\d+$/.test(id))throw Error('Enter a numeric Etsy listing ID.');await open(id);
+ const id=$('lookup').value.trim();if(!/^[1-9]\\d+$/.test(id))throw Error('Enter a numeric Etsy listing ID.');await open(id);
 }));
 $('prepare').addEventListener('click',()=>run(prepare));
 $('finalize').addEventListener('click',()=>run(finalize));

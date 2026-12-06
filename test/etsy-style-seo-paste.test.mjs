@@ -71,6 +71,26 @@ white floral art, neutral floral art, floral wall art, textured flowers, white f
  assert.deepEqual([...ctx.chosenInForm].sort(),['listing_style','shop_section_id','tags']);
  // The paste had everything: the report says so.
  assert.match(fields['seo-paste-status'].textContent,/^Filled in: title, description, 13 tags, style, shop section\.$/);
+ // The link's section ID is no longer in the shop (Floral Wall Art made again,
+ // with a new ID): the section is chosen by its name and the link corrected.
+ section.options[2].value='61000001';
+ fields.seo_section_url.value='https://www.etsy.com/shop/SilviaArtCollective?ref=dashboard-header&section_id=60115369';
+ assert.equal(vm.runInNewContext('selectSeoShopSection()',ctx),true);
+ assert.equal(section.value,'61000001');
+ assert.equal(fields.seo_section_url.value,'https://www.etsy.com/shop/SilviaArtCollective?ref=dashboard-header&section_id=61000001');
+ assert.match(fields['seo-section-status'].textContent,/by its name\. The pasted link had an old section ID \(60115369\)/);
+ // The section renamed on Etsy: the link's section ID still finds it.
+ section.options[2].textContent='Flowers';
+ fields.seo_section_name.value='Floral Wall Art';
+ fields.seo_section_url.value='https://www.etsy.com/shop/SilviaArtCollective?ref=dashboard-header&section_id=61000001';
+ section.value='';
+ assert.equal(vm.runInNewContext('selectSeoShopSection()',ctx),true);
+ assert.equal(section.value,'61000001');
+ // A section that is not in the shop at all: said, with the shop's sections.
+ fields.seo_section_name.value='Ocean Art';
+ fields.seo_section_url.value='https://www.etsy.com/shop/SilviaArtCollective?section_id=999';
+ assert.equal(vm.runInNewContext('selectSeoShopSection()',ctx),false);
+ assert.match(fields['seo-section-status'].textContent,/^Could not find the shop section "Ocean Art" \(section ID 999\) in this Etsy shop\. Its sections: Neutral Landscape Art, Abstract & Contemporary, Flowers\./);
 });
 test('Etsy Style is submitted for draft creation using supported taxonomy property',()=>{
  const html=renderProductCreator();

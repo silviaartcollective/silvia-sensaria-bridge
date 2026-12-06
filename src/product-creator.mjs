@@ -279,7 +279,7 @@ async function readJsonResponse(response,context){
   const raw=await response.text();
   if(!raw.trim())return {};
   try{return JSON.parse(raw)}catch(error){
-    const looksHtml=/^\s*<!doctype html|^\s*<html/i.test(raw);
+    const looksHtml=/^\\s*<!doctype html|^\\s*<html/i.test(raw);
     if(looksHtml){
       const status=response.status?('HTTP '+response.status):'an unexpected response';
       throw new Error((context||'The Silvia app')+' received an HTML page instead of JSON ('+status+'). This normally means Render was restarting or returned a temporary gateway page. Wait for the current deploy to finish, then press Create Etsy Draft again; the app will resume the existing SAC draft instead of intentionally starting a new one.');
@@ -306,28 +306,38 @@ function selectSeoShopSection(){
     return true;
   }
   status.style.display='block';
-  const id=sectionUrl.match(/[?&]section_id=(\d+)(?:[&#]|$)/)?.[1]||'';
-  const choices=Array.from(section.options);
+  const id=sectionUrl.match(/[?&]section_id=(\\d+)(?:[&#]|$)/)?.[1]||'';
+  const choices=Array.from(section.options).filter(o=>o.value);
   const byId=id?choices.find(o=>String(o.value)===id):null;
   const byName=sectionName?choices.find(o=>normalizedSeoLine(o.textContent)===normalizedSeoLine(sectionName)):null;
-  // When a specific Etsy section ID is present, never fall back to a different shop section.
+  // When the link's section and the named section are both in the shop but
+  // differ, neither is chosen. When the link's section ID is not in the shop
+  // (a section deleted and made again gets a new ID), the section's name decides.
   const conflicting=byId&&byName&&String(byId.value)!==String(byName.value);
-  const target=conflicting?null:(byId||(!id?byName:null));
+  const target=conflicting?null:(byId||byName);
   if(target){
     section.value=target.value;
     chosenInForm.add('shop_section_id');
+    // An outdated section ID in the link is corrected, so the description links
+    // to the section the listing is in.
+    const fixedLink=id&&!byId;
+    if(fixedLink)document.getElementById('seo_section_url').value=sectionUrl.replace(/([?&]section_id=)\\d+/,'$1'+target.value);
     status.className='status ok';
-    status.textContent='Shop section: '+target.textContent.trim()+' · selected from SEO.';
+    status.textContent='Shop section: '+target.textContent.trim()+' · selected from SEO'+
+      (fixedLink?' by its name. The pasted link had an old section ID ('+id+'); the link now uses this section\\'s ID ('+target.value+').':'.');
     return true;
   }
   section.value='';
   status.className='status warn';
-  status.textContent='Could not match the pasted SEO shop section to this Etsy shop. Check the section name and link, then apply SEO again.';
+  const names=choices.map(o=>o.textContent.trim()).filter(Boolean);
+  status.textContent=!choices.length?'The shop sections have not loaded from Etsy yet. Wait a moment, then apply SEO again.':
+    conflicting?'The pasted section link is '+byId.textContent.trim()+' but the pasted section name is '+byName.textContent.trim()+'. Fix one of them, then apply SEO again.':
+    'Could not find the shop section '+(sectionName?'"'+sectionName+'"':'')+(id?' (section ID '+id+')':'')+' in this Etsy shop. Its sections: '+names.join(', ')+'. Choose it below, or fix the SEO and apply again.';
   return false;
 }
 function warnOnShopSectionChange(){
   const sectionUrl=document.getElementById('seo_section_url').value.trim();
-  const id=sectionUrl.match(/[?&]section_id=(\d+)(?:[&#]|$)/)?.[1]||'';
+  const id=sectionUrl.match(/[?&]section_id=(\\d+)(?:[&#]|$)/)?.[1]||'';
   if(!id)return;
   const status=document.getElementById('seo-section-status');
   status.style.display='block';
@@ -848,7 +858,7 @@ async function saveSelectedRegularMockups(){
  const chosen=Array.from(mockupFilesInput.files||[]);
  if(!chosen.length)throw Error('Select JPG, PNG or WebP mockups first.');
  const existingId=String(document.getElementById('existing-mockup-artwork-id').value||'').trim().toUpperCase();
- if(existingId&&!/^SAC\d+$/.test(existingId))
+ if(existingId&&!/^SAC\\d+$/.test(existingId))
   throw Error('Enter a valid SAC artwork ID to add mockups to an existing Etsy draft.');
  const artworkId=existingId||await window.startProductArtworkUpload();
  const endpoint='/api/artworks/'+encodeURIComponent(artworkId)+'/regular-mockups';
@@ -923,7 +933,7 @@ async function retryStoredRegularMockups(){
  const artworkId=String(
   document.getElementById('existing-mockup-artwork-id').value||
   document.getElementById('artwork_id').value||'').trim().toUpperCase();
- if(!/^SAC\d+$/.test(artworkId))
+ if(!/^SAC\\d+$/.test(artworkId))
   throw Error('Enter an existing SAC artwork ID or upload a master first.');
  const base='/api/artworks/'+encodeURIComponent(artworkId)+'/regular-mockups';
  status.className='status';
