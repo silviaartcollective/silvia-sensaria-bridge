@@ -7589,7 +7589,7 @@ server.listen(port, '0.0.0.0', () => {
     const track=async()=>{
       try{
         const {results}=await syncArteloTracking(await getEtsySession());
-        for(const r of results)console.log('[artelo tracking] '+r.receiptId+': '+r.outcome+(r.trackingNumber?' '+r.carrier+' '+r.trackingNumber:'')+(r.reason?' · '+r.reason:'')+(r.artelo?' · Artelo '+r.artelo:'')+(r.printshrimp?' · PrintShrimp '+r.printshrimp:''));
+        for(const r of results)console.log('[artelo tracking] '+r.receiptId+': '+r.outcome+(r.trackingNumber?' '+r.carrier+' '+r.trackingNumber:'')+(r.reason?' · '+r.reason:'')+(r.artelo?' · Artelo '+r.artelo:'')+(r.printshrimp?' · PrintShrimp '+r.printshrimp:'')+(r.lumaprints?' · Lumaprints status '+r.lumaprints:''));
       }catch(error){console.error('[artelo tracking] run failed: '+String(error.message||error));}
     };
     setTimeout(()=>{void track();},3*60*1000).unref();

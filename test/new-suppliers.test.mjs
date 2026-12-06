@@ -6,7 +6,7 @@ import { parseDimensions, sameSize, wallArtFamily, finishFamily, shapeOf, toUsd,
 import { referenceAddress } from '../src/quote-destinations.mjs';
 import { testPrintfulConnection, createPrintfulDraftOrder, printfulShipments, getPrintfulShippingRates } from '../src/printful.mjs';
 import { scanPrintfulComparisonRows, clearPrintfulCaches, __test as printfulTest } from '../src/printful-comparison.mjs';
-import { testLumaprintsConnection, submitLumaprintsOrder, lumaprintsShipments, getLumaprintsShippingPrice, lumaprintsOrderItem, getLumaprintsProductPrice } from '../src/lumaprints.mjs';
+import { testLumaprintsConnection, submitLumaprintsOrder, lumaprintsShipments, getLumaprintsOrderTracking, getLumaprintsShippingPrice, lumaprintsOrderItem, getLumaprintsProductPrice } from '../src/lumaprints.mjs';
 import { scanLumaprintsComparisonRows, clearLumaprintsCaches, lumaprintsShippingMethods, fitsLimits, flattenOptions } from '../src/lumaprints-comparison.mjs';
 import { testGootenConnection, submitGootenOrder, gootenShipments, listGootenProducts } from '../src/gooten.mjs';
 import { scanGootenComparisonRows, clearGootenCaches, pickGootenOption, gootenVariantFacts } from '../src/gooten-comparison.mjs';
@@ -299,6 +299,20 @@ test('Lumaprints: orders refused while disabled, checked for an existing externa
   delete process.env.LUMAPRINTS_PRODUCTION_TIME;
   const parsed = lumaprintsShipments({ order: { orderStatus: 'Shipped' }, shipments: [{ id: 3, trackingNumber: '1Z999', carrier: 'UPS', trackingUrl: 'https://ups/1Z999' }, { id: 4, trackingNumber: '' }] });
   assert.deepEqual([parsed.status, parsed.shipments.length, parsed.shipments[0].carrier], ['shipped', 1, 'UPS']);
+  // Wrapped, nested or on the order itself, under the other usual names.
+  const wrapped = lumaprintsShipments({ order: { data: { orderStatus: 'Shipped', recipient: { trackingNumber: 'not-this' } } },
+    shipments: [{ data: [{ shipmentId: 9, tracking_number: '9400111', carrier_name: 'USPS', tracking_url: 'https://usps/9400111' }] }, { shipments: [{ trackingNumbers: ['1ZAAA', '1ZBBB'], carrier: 'UPS' }] }] });
+  assert.deepEqual(wrapped.shipments.map(s => [s.trackingNumber, s.carrier]), [['9400111', 'USPS'], ['1ZAAA', 'UPS'], ['1ZBBB', 'UPS']]);
+  assert.deepEqual(lumaprintsShipments({ order: { orderStatus: 'Shipped', trackingNumber: '7777', carrier: 'FedEx' }, shipments: [] }).shipments.map(s => s.trackingNumber), ['7777']);
+  // The documented GET /shipments/{orderNumber} is asked, then /orders/{orderNumber}/shipments; not found is none.
+  process.env.LUMAPRINTS_API_KEY ||= 'k'; process.env.LUMAPRINTS_API_SECRET ||= 's';
+  const asked = [];
+  const tracked = await getLumaprintsOrderTracking('10002219680', { fetchImpl: async url => { asked.push(new URL(url).pathname);
+    if (/\/shipments\/10002219680$/.test(url)) return json(200, [{ trackingNumber: '1Z1', carrier: 'UPS' }]);
+    if (/\/orders\/10002219680\/shipments$/.test(url)) return json(404, { message: 'Not found' });
+    return json(200, { orderNumber: '10002219680', orderStatus: 'Shipped' }); } });
+  assert.ok(asked.some(p => p.endsWith('/shipments/10002219680')));
+  assert.deepEqual(lumaprintsShipments(tracked).shipments.map(s => s.trackingNumber), ['1Z1']);
 }));
 
 // ---------- Gooten ----------
