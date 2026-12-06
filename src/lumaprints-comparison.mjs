@@ -50,9 +50,11 @@ export function flattenOptions(payload) {
   const visit = (item, group) => {
     if (!item || typeof item !== 'object') return;
     const nested = listOf(item, 'options', 'values', 'items');
-    if (nested && nested !== item) { for (const child of nested) visit(child, String(item.name || item.groupName || item.optionGroup || group || '')); return; }
+    const groupOf = it => String(it.groupName || it.optionGroupName || it.optionGroup || it.groupLabel || it.optionType || it.type || it.category || it.group || '');
+    if (nested && nested !== item) { for (const child of nested) visit(child, String(item.name || item.optionGroupName || groupOf(item) || group || '')); return; }
     const id = item.optionId ?? item.id;
-    if (id != null) out.push({ id, name: String(item.name || item.optionName || ''), group: String(item.groupName || item.optionGroup || item.group || group || '') });
+    if (id != null) out.push({ id, name: String(item.name || item.optionName || item.optionValue || item.value || item.label || item.displayName || ''),
+      group: String(groupOf(item) || group || '') });
   };
   for (const item of Array.isArray(payload) ? payload : []) visit(item, '');
   return out;
@@ -64,8 +66,17 @@ export function chooseOptions(family, options, finish) {
   const pick = wrap.find(o => /image wrap/i.test(o.name)) || wrap.find(o => /mirror/i.test(o.name));
   if (pick && (family === 'C' || family === 'FC')) chosen.push(pick);
   if (FRAMED.has(family)) {
-    const frames = options.filter(o => /frame/i.test(o.group) || /frame/i.test(o.name));
-    const frame = frames.find(o => finishFamily(o.name) === finish);
+    // The frame: an option in a frame group, or named "… frame", or (when
+    // Lumaprints lists the frame as a colour or moulding) a colour option that
+    // is not the canvas wrap, border or hanging hardware.
+    const notFrame = o => /border|wrap|edge|hang|wire|hardware|backing|foam|coat|laminat|depth|bar/i.test(o.group + ' ' + o.name);
+    let frames = options.filter(o => (/frame/i.test(o.group) || /frame/i.test(o.name)) && !/border|wrap|edge|hang|wire|hardware/i.test(o.group));
+    if (!frames.length) frames = options.filter(o => /colou?r|moulding|molding|finish|style/i.test(o.group) && !notFrame(o));
+    if (!frames.length) frames = options.filter(o => !notFrame(o) && ['black', 'white', 'natural', 'brown', 'gold'].includes(finishFamily(o.name)));
+    // A plain colour first ("Black" before "Black with Gold").
+    const plain = o => !/gold|silver|with|&|\//i.test(o.name.replace(finish, ''));
+    const matching = frames.filter(o => finishFamily(o.name) === finish);
+    const frame = matching.find(plain) || matching[0];
     return { chosen: frame ? [...chosen, frame] : chosen, frame, frameColors: [...new Set(frames.map(o => finishFamily(o.name)))] };
   }
   return { chosen, frame: null, frameColors: [] };
@@ -160,7 +171,8 @@ export async function scanLumaprintsComparisonRows({ rows = [], countryCode, key
         catch (error) { return { sub, status: statusForError(error, 'quote-error'), reason: 'Options list failed (' + sub.name + '): ' + (error?.message || error) }; }
         const { chosen, frame, frameColors } = chooseOptions(sub.family, options, finish);
         if (FRAMED.has(sub.family) && !frame) return { sub, status: 'finish-no-match',
-          reason: `Lumaprints ${sub.name} has no ${finish} frame option (frame colours: ${frameColors.join(', ') || 'none listed'}).` };
+          reason: `Lumaprints ${sub.name} has no ${finish} frame option (frame colours: ${frameColors.join(', ') || 'none found'}).` +
+            (frameColors.length ? '' : ' Its options: ' + (options.map(o => (o.group ? o.group + ': ' : '') + o.name).join('; ').slice(0, 400) || 'none') + '.') };
         const optionIds = chosen.map(o => o.id);
         const quoteKey = `${sub.id}|${size.width}x${size.height}|${optionIds.join(',')}|${address.countryCode}`;
         return await cached(quoteCache, quoteKey, async () => {

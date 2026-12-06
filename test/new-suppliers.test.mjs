@@ -452,4 +452,15 @@ test('a gold frame is matched to a supplier\'s gold frame option', async () => {
   const picked = chooseOptions('FC', options, finishFamily('Gold'));
   assert.equal(picked.frame.id, 24);
   assert.deepEqual(picked.chosen.map(o => o.id), [1, 24]);
+  // Lumaprints may list the frame by colour, under another group name.
+  const { flattenOptions } = await import('../src/lumaprints-comparison.mjs');
+  const byColour = flattenOptions([{ optionGroupName: 'Canvas Border', options: [{ optionId: 1, optionName: 'Image Wrap' }] },
+    { optionGroupName: 'Moulding Color', options: [{ optionId: 31, optionName: 'Black with Gold' }, { optionId: 30, optionName: 'Black' }, { optionId: 32, optionName: 'White' }] },
+    { optionGroupName: 'Hanging Hardware', options: [{ optionId: 40, optionName: 'Black Backboard with Wire' }] }]);
+  const black = chooseOptions('FC', byColour, 'black');
+  assert.equal(black.frame.id, 30, 'plain Black, not Black with Gold or the black backboard');
+  assert.deepEqual(black.chosen.map(o => o.id), [1, 30]);
+  // No group name at all: the colour names still find it; the wire never does.
+  const bare = chooseOptions('FC', [{ id: 1, name: 'Image Wrap', group: '' }, { id: 40, name: 'Black Wire Hanger', group: '' }, { id: 50, name: 'Black', group: '' }], 'black');
+  assert.equal(bare.frame.id, 50);
 });
