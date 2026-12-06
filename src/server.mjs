@@ -1,3 +1,4 @@
+import { createEtsyTokenStore } from './etsy-token-store.mjs';
 import { scanFirstPhotos, cropFirstPhotos, stopFirstPhotoJob, firstPhotoJobRunning, zoomedSinceSeconds } from './first-photo-crop.mjs';
 import { createConverterMapUpdater } from './converter-map-store.mjs';
 import { supplierArtworkLink, isSupplierArtworkPath, verifySupplierArtworkPath } from './supplier-artwork-link.mjs';
@@ -1787,12 +1788,14 @@ async function getEtsySession({ forceRefresh = false } = {}) {
 
   const keystring = process.env.ETSY_KEYSTRING;
   const sharedSecret = process.env.ETSY_SHARED_SECRET;
-  const refreshToken = process.env.ETSY_REFRESH_TOKEN;
+  const refreshToken = etsyTokens.refreshToken();
   if (!keystring || !sharedSecret || !refreshToken) {
     throw new Error('ETSY_KEYSTRING, ETSY_SHARED_SECRET, and ETSY_REFRESH_TOKEN must be configured in Render.');
   }
 
   const token = await refreshEtsyToken({ keystring, refreshToken });
+  // Etsy's newest refresh token is kept, so the 90-day limit keeps moving.
+  if (token.refresh_token) void etsyTokens.update(token.refresh_token);
   const userId = getUserIdFromAccessToken(token.access_token);
   const shop = await getShopByOwnerUserId({
     userId,
@@ -2602,6 +2605,7 @@ async function applyAllListingAttributes({ session, listingId, body, properties 
   };
 }
 
+const etsyTokens=createEtsyTokenStore();
 async function getAuthorizedShop() {
   const { userId, shop, scope } = await getEtsySession();
   return { userId, shop, scope };
@@ -7243,7 +7247,8 @@ const server = http.createServer(async (req, res) => {
         userId,
         shopId: shop.shop_id,
         shopName: shop.shop_name,
-        scopes: scope
+        scopes: scope,
+        tokenRenewal: etsyTokens.status()
       });
     } catch (error) {
       const message=String(error?.message||error);
@@ -7255,6 +7260,7 @@ const server = http.createServer(async (req, res) => {
         ok: false,
         connected: false,
         reason,
+        autoSave: etsyTokens.canSave(),
         error: message
       });
     }
@@ -7322,13 +7328,20 @@ const server = http.createServer(async (req, res) => {
       });
 
       if (token.refresh_token) {
-        // The Render environment remains the source of truth for persistence.
-        // Surface the token once so the administrator can store it there, and
-        // show the granted scopes so permission changes can be verified before
-        // the token is saved.
+        // Show the granted scopes so permission changes can be verified.
         const grantedScopes = String(token.scope || '').trim();
         const hasShopsWrite = new Set(grantedScopes.split(/\s+/).filter(Boolean)).has('shops_w');
-        return sendHtml(res, 200, `<!doctype html><html><body style="font-family:system-ui;padding:32px;max-width:900px"><h1>Etsy connected</h1><p><strong>Granted scopes:</strong> <code>${escapeHtml(grantedScopes || 'not returned')}</code></p>${hasShopsWrite ? '<p style="color:#2f6b3f"><strong>shops_w granted.</strong> This token can create the Silvia shipping profile.</p>' : '<p style="color:#9a4a3a"><strong>shops_w was NOT granted.</strong> Do not save this token yet; revoke the Etsy app authorization and reconnect.</p>'}<p>Save this refresh token in Render as <code>ETSY_REFRESH_TOKEN</code>:</p><textarea style="width:100%;height:120px">${escapeHtml(token.refresh_token)}</textarea><p><a href="/">Return to dashboard</a></p></body></html>`);
+        const scopeNote = `<p><strong>Granted scopes:</strong> <code>${escapeHtml(grantedScopes || 'not returned')}</code></p>${hasShopsWrite ? '<p style="color:#2f6b3f"><strong>shops_w granted.</strong> This token can create the Silvia shipping profile.</p>' : '<p style="color:#9a4a3a"><strong>shops_w was NOT granted.</strong> Do not save this token yet; revoke the Etsy app authorization and reconnect.</p>'}`;
+        // With RENDER_API_KEY in Render, the token is used at once and saved
+        // in Render by the app: nothing to copy.
+        if (hasShopsWrite && etsyTokens.canSave()) {
+          const saved = await etsyTokens.update(token.refresh_token, { force: true });
+          etsySessionCache = null;
+          if (saved)
+            return sendHtml(res, 200, `<!doctype html><html><body style="font-family:system-ui;padding:32px;max-width:900px"><h1>Etsy connected</h1>${scopeNote}<p style="color:#2f6b3f"><strong>Saved in Render automatically.</strong> The app uses the new connection now and keeps it renewed by itself.</p><p><a href="/">Return to dashboard</a></p></body></html>`);
+        }
+        const autoError = etsyTokens.status().lastError;
+        return sendHtml(res, 200, `<!doctype html><html><body style="font-family:system-ui;padding:32px;max-width:900px"><h1>Etsy connected</h1>${scopeNote}${autoError ? `<p style="color:#9a4a3a">${escapeHtml(autoError)}</p>` : ''}<p>Save this refresh token in Render as <code>ETSY_REFRESH_TOKEN</code>${etsyTokens.canSave() ? '' : ' (with RENDER_API_KEY in Render, the app saves it, and keeps it renewed, by itself)'}:</p><textarea style="width:100%;height:120px">${escapeHtml(token.refresh_token)}</textarea><p><a href="/">Return to dashboard</a></p></body></html>`);
       }
 
       return sendHtml(res, 200, '<h1>Etsy connected.</h1><p><a href="/">Return to dashboard</a></p>');
