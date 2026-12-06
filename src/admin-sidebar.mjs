@@ -100,6 +100,10 @@ const STYLE = [
   '.shared-page-tabs a{padding:8px 14px;border-radius:8px;color:inherit;text-decoration:none;font:600 13px/1.2 system-ui,sans-serif;opacity:.75}',
   '.shared-page-tabs a:hover{opacity:1}',
   '.shared-page-tabs a.is-current{background:#313c32;color:#fff;opacity:1}',
+  '.shared-etsy-banner{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 18px;padding:13px 16px;border-radius:11px;background:#fbe9e4;color:#7d2f22;border:1px solid #ecc3b8;font:14px/1.45 system-ui,sans-serif}',
+  '.shared-etsy-banner.soft{background:#fff5e2;color:#6f5124;border-color:#ecd9b3}',
+  '.shared-etsy-banner a{background:#7d2f22;color:#fff!important;padding:7px 12px;border-radius:8px;text-decoration:none;font-weight:650}',
+  '.shared-etsy-banner small{flex-basis:100%;opacity:.85}',
   'aside.shared-admin-sidebar .shared-admin-foot{flex:none;margin-top:25px;padding-top:18px;color:#aeb3a8;font:12px/1.5 system-ui,sans-serif}',
   'aside.shared-admin-sidebar .shared-theme-toggle{display:block;width:100%;box-sizing:border-box;margin:0 0 14px;padding:9px 12px;border:1px solid #4a4f45;border-radius:9px;background:transparent;color:#e6e9e1;font:600 13px/1.2 system-ui,sans-serif;text-align:left;cursor:pointer}',
   'aside.shared-admin-sidebar .shared-theme-toggle:hover,aside.shared-admin-sidebar .shared-theme-toggle:focus-visible{background:#373b33;color:#fff}',
@@ -131,6 +135,24 @@ const GROUP_SCRIPT = '<script id="shared-sidebar-groups-script">'+
   'd.addEventListener("toggle",()=>{saved[name]=d.open;try{localStorage.setItem(KEY,JSON.stringify(saved))}catch{}});}'+
   'const cur=document.querySelector("aside.shared-admin-sidebar .is-current");if(cur&&cur.scrollIntoView)cur.scrollIntoView({block:"nearest"});'+
   '})();</script>';
+
+// Every admin page says so, at the top, when the app cannot reach the Etsy shop
+// (/etsy/status). A working connection is remembered for 3 minutes per tab.
+const ETSY_STATUS_SCRIPT = '<script id="shared-etsy-status-script">'+
+  '(()=>{const KEY="etsyConnectedAt";try{if(Date.now()-Number(sessionStorage.getItem(KEY)||0)<180000)return}catch{}'+
+  'fetch("/etsy/status",{cache:"no-store"}).then(r=>r.json().catch(()=>({}))).then(d=>{'+
+  'if(d&&d.connected){try{sessionStorage.setItem(KEY,String(Date.now()))}catch{}return}'+
+  'if(!d||d.error==="Admin login required.")return;'+
+  'const main=document.querySelector("main");if(!main||document.getElementById("etsy-disconnected"))return;'+
+  'const box=document.createElement("div");box.id="etsy-disconnected";box.setAttribute("role","alert");'+
+  'const down=d.reason==="unavailable";box.className="shared-etsy-banner"+(down?" soft":"");'+
+  'const b=document.createElement("strong");b.textContent=down?"Etsy could not be reached just now.":"The app is not connected to Etsy.";'+
+  'const p=document.createElement("span");p.textContent=down?" Listings, orders and fees may not load. It usually comes back by itself; refresh in a few minutes.":'+
+  '(d.reason==="not_configured"?" The Etsy keys are missing in Render.":" Etsy no longer accepts the saved authorization (it expires 90 days after connecting).")+'+
+  '" Nothing that reads or changes Etsy works until it is reconnected. ";'+
+  'box.append(b,p);if(!down){const a=document.createElement("a");a.href="/etsy/connect";a.textContent="Reconnect Etsy";'+
+  'const n=document.createElement("small");n.textContent="Then save the new refresh token shown in Render as ETSY_REFRESH_TOKEN.";box.append(a,n)}'+
+  'main.prepend(box)}).catch(()=>{})})();</script>';
 
 const AUTO_WORKER_SCRIPT = '<script id="shared-worker-auto-script" defer src="/assets/crop-worker-auto.js"></script>';
 
@@ -170,5 +192,5 @@ export function decorateAdminHtml(html) {
     .replace(/<\/head>/i,STYLE+'</head>')
     .replace(/<body([^>]*)>/i,(_m,attrs)=>'<body'+attrs+'>'+MOBILE_CONTROLS)
     .replace(/<main\b[^>]*>/i,match=>match+renderAdminTabs(active))
-    .replace(/<\/body>/i,MOBILE_SCRIPT+GROUP_SCRIPT+AUTO_WORKER_SCRIPT+'</body>');
+    .replace(/<\/body>/i,MOBILE_SCRIPT+GROUP_SCRIPT+ETSY_STATUS_SCRIPT+AUTO_WORKER_SCRIPT+'</body>');
 }

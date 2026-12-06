@@ -71,3 +71,19 @@ test('slim sidebar: everyday links, System collapsed, merged pages get tabs and 
   assert.match(page,/<main[^>]*><nav class="shared-page-tabs"/);
   assert.match(page,/shared-sidebar-groups-script/);
 });
+test('every admin page checks the Etsy connection and says when it is lost',()=>{
+  const page=decorateAdminHtml(renderFulfillmentReviewPage('Test Shop'));
+  const script=page.match(/<script id="shared-etsy-status-script">([\s\S]*?)<\/script>/)?.[1];
+  assert.ok(script);
+  assert.doesNotThrow(()=>new Function(script));
+  assert.match(script,/fetch\("\/etsy\/status"/);
+  assert.match(script,/The app is not connected to Etsy\./);
+  assert.match(script,/a\.href="\/etsy\/connect"/);
+  assert.match(page,/\.shared-etsy-banner\{/);
+});
+test('/etsy/status says why it is not connected',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const server=readFileSync(new URL('../src/server.mjs',import.meta.url),'utf8');
+  assert.match(server,/reason=\/must be configured in Render\/\.test\(message\)\?'not_configured':/);
+  assert.match(server,/invalid_grant\|invalid_token\/i\.test\(message\)\?'expired':'unavailable'/);
+});

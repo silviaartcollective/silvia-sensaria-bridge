@@ -7246,10 +7246,16 @@ const server = http.createServer(async (req, res) => {
         scopes: scope
       });
     } catch (error) {
+      const message=String(error?.message||error);
+      // Why: not set up in Render, the saved authorization no longer accepted by
+      // Etsy (expired or revoked: reconnect), or Etsy not reachable just now.
+      const reason=/must be configured in Render/.test(message)?'not_configured':
+        /token refresh failed \((400|401|403)\)|invalid_grant|invalid_token/i.test(message)?'expired':'unavailable';
       return sendJson(res, 500, {
         ok: false,
         connected: false,
-        error: error?.message || String(error)
+        reason,
+        error: message
       });
     }
   }
