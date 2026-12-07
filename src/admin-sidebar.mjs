@@ -151,7 +151,7 @@ const ETSY_STATUS_SCRIPT = '<script id="shared-etsy-status-script">'+
   '(d.reason==="not_configured"?" The Etsy keys are missing in Render.":" Etsy no longer accepts the saved authorization (it expires 90 days after connecting).")+'+
   '" Nothing that reads or changes Etsy works until it is reconnected. ";'+
   'box.append(b,p);if(!down){const a=document.createElement("a");a.href="/etsy/connect";a.textContent="Reconnect Etsy";'+
-  'const n=document.createElement("small");n.textContent="Then save the new refresh token shown in Render as ETSY_REFRESH_TOKEN.";box.append(a,n)}'+
+  'const n=document.createElement("small");n.textContent=d.autoSave?"The new connection is saved in Render by the app.":"Then save the new refresh token shown in Render as ETSY_REFRESH_TOKEN.";box.append(a,n)}'+
   'main.prepend(box)}).catch(()=>{})})();</script>';
 
 const AUTO_WORKER_SCRIPT = '<script id="shared-worker-auto-script" defer src="/assets/crop-worker-auto.js"></script>';
