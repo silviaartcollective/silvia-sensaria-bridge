@@ -44,20 +44,47 @@ export function fitsLimits(limits, size) {
   return fits(size.width, size.height) || fits(size.height, size.width);
 }
 
-// Options flattened to { id, name, group } whether grouped or not.
+// Options flattened to { id, name, group } whether grouped or not. Lumaprints'
+// field names are read defensively: a group is any object holding a list of
+// objects (options, values, items, optionValues…); an option is an object with
+// an ID (optionId, optionValueId, valueId, id…).
+const ID_KEYS = ['optionId', 'optionValueId', 'valueId', 'subcategoryOptionId', 'id'];
+const NAME_KEYS = ['name', 'optionName', 'optionValueName', 'valueName', 'optionValue', 'value', 'label', 'displayName', 'title', 'description'];
+const GROUP_KEYS = ['groupName', 'optionGroupName', 'optionGroup', 'groupLabel', 'optionType', 'optionTypeName', 'type', 'category', 'group', 'name', 'title'];
+const text = (object, keys) => { for (const key of keys) { const value = object?.[key]; if ((typeof value === 'string' && value.trim()) || typeof value === 'number') return String(value).trim(); } return ''; };
 export function flattenOptions(payload) {
   const out = [];
-  const visit = (item, group) => {
-    if (!item || typeof item !== 'object') return;
-    const nested = listOf(item, 'options', 'values', 'items');
-    const groupOf = it => String(it.groupName || it.optionGroupName || it.optionGroup || it.groupLabel || it.optionType || it.type || it.category || it.group || '');
-    if (nested && nested !== item) { for (const child of nested) visit(child, String(item.name || item.optionGroupName || groupOf(item) || group || '')); return; }
-    const id = item.optionId ?? item.id;
-    if (id != null) out.push({ id, name: String(item.name || item.optionName || item.optionValue || item.value || item.label || item.displayName || ''),
-      group: String(groupOf(item) || group || '') });
+  const visit = (item, group, depth) => {
+    if (!item || typeof item !== 'object' || depth > 4) return;
+    if (Array.isArray(item)) { for (const child of item) visit(child, group, depth + 1); return; }
+    const hasId = entry => entry && typeof entry === 'object' && ID_KEYS.some(key => entry[key] != null && entry[key] !== '');
+    // A group holds a list of options (objects with IDs); an option holding
+    // some other list (prices, images…) is still an option.
+    const lists = Object.values(item).filter(value => Array.isArray(value) && value.some(entry => hasId(entry) ||
+      (entry && typeof entry === 'object' && Object.values(entry).some(inner => Array.isArray(inner) && inner.some(hasId)))));
+    if (lists.length) {
+      const name = text(item, GROUP_KEYS) || group;
+      for (const list of lists) visit(list, name, depth + 1);
+      return;
+    }
+    const idKey = ID_KEYS.find(key => item[key] != null && item[key] !== '');
+    if (!idKey) return;
+    const ownGroup = text(item, GROUP_KEYS.filter(key => !['name', 'title'].includes(key)));
+    out.push({ id: item[idKey], name: text(item, NAME_KEYS), group: ownGroup || group || '' });
   };
-  for (const item of Array.isArray(payload) ? payload : []) visit(item, '');
+  visit(payload, '', 0);
   return out;
+}
+// What the options response looked like (its first entry's field names), for
+// the message when no option could be read from it.
+export function optionsShape(payload) {
+  const list = Array.isArray(payload) ? payload : [];
+  if (!list.length) return 'an empty list';
+  const first = list.find(entry => entry && typeof entry === 'object');
+  if (!first) return list.length + ' entries that are not objects';
+  const describe = object => Object.entries(object).slice(0, 12).map(([key, value]) => key + (Array.isArray(value) ? '[' + value.length + ']' : '')).join(', ');
+  const nested = Object.values(first).find(value => Array.isArray(value) && value[0] && typeof value[0] === 'object');
+  return list.length + ' entries like {' + describe(first) + '}' + (nested ? ', each inner entry like {' + describe(nested[0]) + '}' : '');
 }
 
 export function chooseOptions(family, options, finish) {
@@ -166,13 +193,14 @@ export async function scanLumaprintsComparisonRows({ rows = [], countryCode, key
     // One quote per subcategory (paper, or the canvas at the shop's depth), the cheapest wins.
     const quotes = await mapLimit(candidates.slice(0, 4), 2, async sub => {
       try {
-        let options;
-        try { options = flattenOptions(await cached(optionCache, String(sub.id), () => api.listLumaprintsOptions(sub.id))); }
+        let options, rawOptions;
+        try { rawOptions = await cached(optionCache, String(sub.id), () => api.listLumaprintsOptions(sub.id)); options = flattenOptions(rawOptions); }
         catch (error) { return { sub, status: statusForError(error, 'quote-error'), reason: 'Options list failed (' + sub.name + '): ' + (error?.message || error) }; }
         const { chosen, frame, frameColors } = chooseOptions(sub.family, options, finish);
         if (FRAMED.has(sub.family) && !frame) return { sub, status: 'finish-no-match',
           reason: `Lumaprints ${sub.name} has no ${finish} frame option (frame colours: ${frameColors.join(', ') || 'none found'}).` +
-            (frameColors.length ? '' : ' Its options: ' + (options.map(o => (o.group ? o.group + ': ' : '') + o.name).join('; ').slice(0, 400) || 'none') + '.') };
+            (frameColors.length ? '' : options.length ? ' Its options: ' + options.map(o => (o.group ? o.group + ': ' : '') + (o.name || '#' + o.id)).join('; ').slice(0, 400) + '.'
+              : ' No option could be read from Lumaprints\' answer: ' + optionsShape(rawOptions).slice(0, 400) + '.') };
         const optionIds = chosen.map(o => o.id);
         const quoteKey = `${sub.id}|${size.width}x${size.height}|${optionIds.join(',')}|${address.countryCode}`;
         return await cached(quoteCache, quoteKey, async () => {
