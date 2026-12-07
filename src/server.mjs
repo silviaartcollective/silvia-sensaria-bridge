@@ -1,3 +1,4 @@
+import { describeError } from './error-text.mjs';
 import { scanFirstPhotos, cropFirstPhotos, stopFirstPhotoJob, firstPhotoJobRunning, zoomedSinceSeconds } from './first-photo-crop.mjs';
 import { createConverterMapUpdater } from './converter-map-store.mjs';
 import { supplierArtworkLink, isSupplierArtworkPath, verifySupplierArtworkPath } from './supplier-artwork-link.mjs';
@@ -147,8 +148,7 @@ import {
   saveArtworkManifest,
   updateArtworkManifest,
   artworkFileExtension,
-  artworkContentType
-} from './artwork-storage.mjs';
+  artworkContentType, findStagedMaster } from './artwork-storage.mjs';
 import {
   buildOwnSilviaInventory,
   productKeyFromVariationValues,
@@ -1060,13 +1060,12 @@ function batchDeps(){
     reserveArtwork:async(item,onReserved=async()=>{})=>{
       let artworkId=item.reservedArtworkId||'';
       if(!artworkId){
-        const staged=stagedMasterObjectKey(item.stageId,item.filename);
-        const info=await artworkObjectInfo(staged).catch(()=>null);
+        const info=await findStagedMaster(item.stageId,item.filename);
         if(!info)throw Error('The uploaded file is no longer in temporary storage (kept 3 days). Start over and add this artwork again.');
         if(item.size&&Number(info.size)!==Number(item.size))
           throw Error('The upload of this file did not finish ('+Math.round(Number(info.size)/1048576)+' of '+Math.round(Number(item.size)/1048576)+' MB arrived). Start over and add this artwork again.');
         artworkId=(await reserveArtworkUpload({title:'',orientation:'auto',
-          master:{filename:item.filename,contentType:item.contentType,size:item.size},mockups:[],stagedMaster:{stageId:item.stageId}})).artworkId;
+          master:{filename:item.filename,contentType:item.contentType,size:item.size},mockups:[],stagedMaster:{stageId:item.stageId,key:info.key}})).artworkId;
         await onReserved(artworkId);
       }
       const manifest=await completeArtworkUpload(artworkId);
@@ -1082,12 +1081,13 @@ function batchDeps(){
       if(!ids.length)throw Error(preset.name+' has no '+LAYOUT_NAMES[layout]+' mockups. Add some to its folder on the PC '+
         '(or set their orientation in the Product Creator), then try again.');
       // queue:'batch': the PC makes these oldest first, after any Product Creator mockups.
-      const job=item.artworkId?await mockupJobFromArtwork({artworkId:item.artworkId,templateIds:ids,queue:'batch'}):
-        await mockupJobFromStaged({stagedKey:stagedMasterObjectKey(item.stageId,item.filename),filename:item.filename,
-          templateIds:ids,orientation:layout,queue:'batch'}).catch(error=>{
-          throw /not found|NoSuchKey|404/i.test(String(error?.message||error))
-            ?Error('The uploaded file is no longer in temporary storage (kept 3 days). Start over and add this artwork again.'):error;
-        });
+      let job;
+      if(item.artworkId)job=await mockupJobFromArtwork({artworkId:item.artworkId,templateIds:ids,queue:'batch'});
+      else{
+        const staged=await findStagedMaster(item.stageId,item.filename);
+        if(!staged)throw Error('The uploaded file is no longer in temporary storage (kept 3 days). Start over and add this artwork again.');
+        job=await mockupJobFromStaged({stagedKey:staged.key,filename:item.filename,templateIds:ids,orientation:layout,queue:'batch'});
+      }
       return {jobId:job.id,total:job.templates.length};
     },
     // Mockups made before the artwork had an ID now belong to it.
@@ -1097,7 +1097,8 @@ function batchDeps(){
     },
     // Start over: a master that never got an artwork ID, and its preview, are removed.
     discardUpload:async item=>{
-      await deleteArtworkObject(stagedMasterObjectKey(item.stageId,item.filename)).catch(()=>{});
+      const staged=await findStagedMaster(item.stageId,item.filename).catch(()=>null);
+      if(staged)await deleteArtworkObject(staged.key).catch(()=>{});
       if(item.previewKey)await deleteArtworkObject(item.previewKey).catch(()=>{});
     },
     mockupStatus:async jobId=>{
@@ -3756,7 +3757,7 @@ async function createEtsyDraft(body) {
           try{
             await updateArtworkManifest(setupId,updated=>{
               updated.etsyDraftSetup={status:'failed',listingId:draft.listing_id,
-                error:String(error?.message||error).slice(0,650),
+                error:describeError(error).slice(0,650),
                 failedAt:new Date().toISOString()};
             });
           }catch(saveError){console.error('Could not record draft setup failure:',saveError);}

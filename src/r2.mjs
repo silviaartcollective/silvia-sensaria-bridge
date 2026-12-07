@@ -156,6 +156,12 @@ export function isMissingR2Object(error) {
     /the specified key does not exist|(?:key|object) does not exist|not.?found|no such key/i.test(message);
 }
 
+// The keys under a prefix (at most `max`).
+export async function listArtworkKeys(prefix, max = 50) {
+  const client=r2Client(),config=r2Config();
+  const result=await client.send(new ListObjectsV2Command({Bucket:config.bucket,Prefix:String(prefix),MaxKeys:max}));
+  return (result.Contents||[]).map(object=>object.Key).filter(Boolean);
+}
 export async function artworkObjectInfo(key) {
   const client=r2Client(),config=r2Config();
   const response=await client.send(new HeadObjectCommand({Bucket:config.bucket,Key:String(key)}));

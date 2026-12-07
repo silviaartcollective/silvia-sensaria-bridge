@@ -488,3 +488,72 @@ test('Try again on a draft whose setup failed sets the same draft up again', asy
   assert.equal(shop.saved.job.items[0].listingId, 5000, 'on the same draft');
   assert.equal(shop.saved.job.items[0].status, 'ready');
 });
+
+// The root cause of "UnknownError" (Daily Listings, a 123-character .png name):
+// the name was cut to 120 characters, losing ".png", so the upload (stored as
+// master.png) was looked for as master.jpg; R2's not-found answer to that HEAD
+// request has no text, only "UnknownError".
+test('a long file name keeps its extension, so its upload is found', async () => {
+  const { shortFilename } = await import('../src/batch-poster.mjs');
+  const long = 'brushandpalettes_httpss.mj.runVdp66S3Yf3w_an_abstract_fluid_p_d8ea98ef-4736-4d74-a8e5-40df1f7afb38_1-gigapixel-standard.png';
+  assert.ok(long.length > 120);
+  const short = shortFilename(long);
+  assert.equal(short.length, 120);
+  assert.match(short, /…\.png$/);
+  assert.equal(shortFilename('wave.jpg'), 'wave.jpg');
+  const { stagedMasterObjectKey } = await import('../src/artwork-storage.mjs');
+  const id = stage(1);
+  assert.equal(stagedMasterObjectKey(id, short), stagedMasterObjectKey(id, long));
+  assert.match(stagedMasterObjectKey(id, short), /master\.png$/);
+  resetBatchMemory();
+  const shop = fakeShop();
+  await addToBatch(shop.deps, art(1, long));
+  await idle();
+  assert.equal((await batchStatus(shop.deps)).items[0].filename, short);
+});
+
+test('a failure says its stage and a readable message (never "UnknownError"), and Try again resumes without duplicates', async () => {
+  resetBatchMemory();
+  const { STAGES } = await import('../src/batch-poster.mjs');
+  const shop = fakeShop();
+  const { startMockups, createDraft } = shop.deps;
+  let failStart = true, failDraft = true;
+  // As R2's S3 library throws it for a missing file: no message but "UnknownError".
+  const r2NotFound = Object.assign(new Error('UnknownError'), { name: 'NotFound', $metadata: { httpStatusCode: 404 } });
+  shop.deps.startMockups = async item => { if (failStart) { failStart = false; throw r2NotFound; } return startMockups(item); };
+  shop.deps.createDraft = async item => { const id = await createDraft(item); if (failDraft) { failDraft = false; throw Error('Etsy: listing limit reached'); } return id; };
+  const errors = [], logged = console.error;
+  console.error = (...args) => errors.push(args.join(' '));
+  try {
+    await addToBatch(shop.deps, art(1, 'one.jpg'));
+    await idle();
+    let item = (await batchStatus(shop.deps)).items[0];
+    assert.equal(item.status, 'failed');
+    assert.equal(item.failedStage, STAGES.mockupsStart);
+    assert.equal(item.error, 'A file was not found in Cloudflare R2 storage (HTTP 404).');
+    assert.ok(errors.some(line => /\[daily listings\] artwork 1 \(one\.jpg\) failed at "Starting the mockups.*HTTP 404.*\[NotFound 404\]/.test(line)), errors.join('\n'));
+    // Try again: from the mockups; then the Etsy draft fails.
+    await retryItem(shop.deps, 1); await idle();
+    item = (await batchStatus(shop.deps)).items[0];
+    assert.equal(item.failedStage, STAGES.draft);
+    assert.match(item.error, /listing limit reached/);
+    // Try again: the same artwork ID, one mockup job, the same Etsy draft.
+    await retryItem(shop.deps, 1); await idle();
+    item = (await batchStatus(shop.deps)).items[0];
+    assert.equal(item.status, 'ready', item.error);
+    assert.equal(item.failedStage, '');
+    assert.equal(shop.log.filter(line => line.startsWith('reserve')).length, 1);
+    assert.equal(shop.log.filter(line => line.startsWith('mockups one.jpg')).length, 1);
+    assert.equal(new Set(shop.log.filter(line => line.startsWith('draft')).map(line => line.split(' ')[1])).size, 1);
+    assert.equal(item.listingId, 5000);
+  } finally { console.error = logged; }
+});
+
+test('readable errors: R2 answers without text become what happened', async () => {
+  const { describeError } = await import('../src/error-text.mjs');
+  assert.equal(describeError(Object.assign(new Error('UnknownError'), { name: '403', $metadata: { httpStatusCode: 403 } })),
+    'Cloudflare R2 storage refused access (HTTP 403): check the R2 keys in Render.');
+  assert.equal(describeError(Object.assign(new Error('UnknownError'), { name: 'UnknownError', $metadata: { httpStatusCode: 500 } })), 'Cloudflare R2 storage answered HTTP 500.');
+  assert.equal(describeError(new Error('ChatGPT is busy')), 'ChatGPT is busy');
+  assert.equal(describeError(Object.assign(new Error(''), { name: 'TypeError' })), 'Unexpected error: TypeError.');
+});

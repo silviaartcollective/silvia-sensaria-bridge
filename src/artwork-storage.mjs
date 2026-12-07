@@ -14,8 +14,7 @@ import {
   downloadArtworkObjectToFile,
   artworkObjectInfo,
   copyArtworkObject,
-  listArtworkObjects
-} from './r2.mjs';
+  listArtworkObjects, listArtworkKeys, isMissingR2Object } from './r2.mjs';
 import {
   manifestObjectKey,
   masterObjectKey,
@@ -117,6 +116,15 @@ const stagedMasterKey = (stageId, ext) => {
 };
 // Where a staged master waits (the batch poster renders mockups from it).
 export const stagedMasterObjectKey = (stageId, filename) => stagedMasterKey(stageId, extensionFromFilename(filename));
+// The staged master of an upload, found by its ID whatever its extension (a
+// name shortened elsewhere may have lost it). Null when it is not there.
+export async function findStagedMaster(stageId, filename) {
+  const expected = stagedMasterObjectKey(stageId, filename);
+  try { return { key: expected, ...(await artworkObjectInfo(expected)) }; }
+  catch (error) { if (!isMissingR2Object(error)) throw error; }
+  const key = (await listArtworkKeys(STAGING_PREFIX + stageId + '/', 20)).find(entry => /\/master\.[a-z0-9]+$/.test(entry));
+  return key ? { key, ...(await artworkObjectInfo(key)) } : null;
+}
 export async function stageMasterUpload({ filename, contentType, size } = {}) {
   if (!filename) throw new Error('A master artwork file is required');
   if (!(Number(size) > 0)) throw new Error('The master artwork size is required');
@@ -154,7 +162,8 @@ async function reserveArtworkUploadUnlocked({
   if (mockups.length > 20) throw new Error('A maximum of 20 mockups can be uploaded at once');
 
   const artworkId = await nextArtworkId();
-  const masterExt = extensionFromFilename(master.filename);
+  // A staged master keeps the extension it was uploaded with.
+  const masterExt = /\.([a-z0-9]+)$/.exec(String(stagedMaster?.key || ''))?.[1] || extensionFromFilename(master.filename);
   const masterKey = masterObjectKey(artworkId, masterExt);
   const masterType = normalizeContentType(master.contentType, master.filename);
 
@@ -204,7 +213,7 @@ async function reserveArtworkUploadUnlocked({
   let masterAlreadyUploaded = false;
   if (stagedMaster?.stageId) {
     try {
-      const staged = stagedMasterKey(stagedMaster.stageId, masterExt);
+      const staged = stagedMaster.key || stagedMasterKey(stagedMaster.stageId, masterExt);
       const info = await artworkObjectInfo(staged);
       if (master.size && info.size !== Number(master.size)) throw new Error('Staged master size does not match');
       await copyArtworkObject(staged, masterKey);
