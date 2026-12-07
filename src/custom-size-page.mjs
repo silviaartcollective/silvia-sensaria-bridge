@@ -168,7 +168,7 @@ table.offer-table th{font-size:9px}
  <h2 style="margin:0 0 8px">Printify Production Price Library</h2>
  <p class="sub" style="margin:0 0 14px">Printify shows its print price only on products in your Printify shop. For each Printify product and printer without a price, the app makes a <strong>private, unpublished test product</strong> in Printify, reads its prices for every size, and <strong>deletes it right away</strong>. The prices are saved, so later lookups for that product and printer need no test product. Nothing is published to Etsy or ordered.</p>
  <button class="primary" id="build-printify-library" type="button">Capture missing Printify prices now</button>
- <p class="status" id="printify-library-status">Missing prices are captured automatically after each comparison.</p>
+ <p class="status" id="printify-library-status">Missing Printify prices can be captured here when a comparison lacks them.</p>
 </section>
 </main></div>
 <script>
@@ -219,7 +219,7 @@ function render(data){
  const missingOffers=(printifyRow.meta?.offers||[]).filter(item=>item.productionUsd==null);
  libraryCard.style.display=missingOffers.length?'block':'none';
  libraryStatus.textContent=missingOffers.length
-   ? missingOffers.length+' Printify size/printer matches have no print price yet. They are captured automatically after the comparison finishes.'
+   ? missingOffers.length+' Printify size/printer matches have no print price yet. Capture them below to include Printify (this runs the comparison once more).'
    : 'All Printify matching offers have production prices, or no shippable provider exists.';
  rows.innerHTML=order.map(name=>{const r=byProvider[name]||{};const rank=ranking.get(name);const detail=[r.reason,r.basis,r.meta?.sku?'SKU '+r.meta.sku:'',r.meta?.printProvider?'Printify: '+r.meta.printProvider:'',r.meta?.deliveryDays?.min!=null?'Delivery '+r.meta.deliveryDays.min+'–'+r.meta.deliveryDays.max+' days':'',r.provider==='Gelato'&&r.meta?.shippingCountryMinimumUsd!=null?'Country minimum shipping '+money(r.meta.shippingCountryMinimumUsd)+' vs average '+money(r.meta.shippingCountryAverageUsd)+'; recipient checkout may differ':''].filter(Boolean).join(' · ');return '<tr><td class="rank">'+(rank||'—')+'</td><td><strong>'+esc(name)+'</strong></td><td>'+statusPill(r)+'</td><td>'+money(r.productCost)+'</td><td>'+money(r.shippingCost)+'</td><td>'+money(r.totalUsd)+'</td><td>'+money(r.modeledLandedUsd)+'</td><td>'+money(providerProfits[name.toLowerCase()]?.planningProfitUsd)+'</td><td>'+money(providerProfits[name.toLowerCase()]?.quotedProfitUsd)+'</td><td class="detail">'+esc(detail||'—')+offerBreakdown(r,activeMode)+'</td></tr>';}).join('');
  tableWrap.classList.add('show');empty.style.display='none';
@@ -335,7 +335,7 @@ customCropButton.addEventListener('click',async()=>{
 });
 shippingMode.addEventListener('change',()=>{if(lastLookupData)render(lastLookupData);});
 // Printify shows print prices only on products in the shop. Missing ones are
-// captured automatically: the app makes a private, unpublished test product,
+// captured when asked (Printify card): the app makes a private, unpublished test product,
 // reads its prices for every size, deletes it, and keeps the prices.
 async function capturePrintifyPrices(){
  libraryButton.disabled=true;
@@ -383,16 +383,16 @@ async function requestCustomQuote(body,maxWaitMs){
   if(!response.ok||!data.ok)throw Error(data.error||'Custom lookup failed (HTTP '+response.status+').');
   return data;
 }
-// Each request's missing Printify prices are captured automatically once per page visit.
-const autoCaptured=new Set();
+// One comparison per click. Printify prices it lacks are not fetched with a
+// second full comparison: the Printify card offers them (Capture, then one
+// refreshed comparison) only when asked.
+let looking=false;
 button.addEventListener('click',async()=>{
-  const data=await runLookup();
-  const missing=(Object.values(data?.suppliers||{}).find(r=>r.provider==='Printify')?.meta?.offers||[]).filter(item=>item.productionUsd==null);
-  const key=[country.value,product.value,width.value,height.value,product.value==='FC'?frame.value:''].join('|');
-  if(!missing.length||autoCaptured.has(key))return;
-  autoCaptured.add(key);
-  status.textContent='Getting Printify\u2019s print prices for this size, then refreshing the comparison…';
-  if(await capturePrintifyPrices())await runLookup();
+  if(looking)return;
+  looking=true;
+  try{
+    await runLookup();
+  }finally{looking=false;}
 });
 async function runLookup(){
   let result=null;
