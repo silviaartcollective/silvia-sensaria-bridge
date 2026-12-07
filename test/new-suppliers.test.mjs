@@ -477,4 +477,14 @@ test('a gold frame is matched to a supplier\'s gold frame option', async () => {
   // No group name at all: the colour names still find it; the wire never does.
   const bare = chooseOptions('FC', [{ id: 1, name: 'Image Wrap', group: '' }, { id: 40, name: 'Black Wire Hanger', group: '' }, { id: 50, name: 'Black', group: '' }], 'black');
   assert.equal(bare.frame.id, 50);
+  // Other field names Lumaprints may use: optionValues under each option type.
+  const { optionsShape } = await import('../src/lumaprints-comparison.mjs');
+  const other = flattenOptions([{ optionTypeName: 'Frame', optionValues: [{ optionValueId: 77, optionValueName: 'Black Floating', prices: [{ size: '30x40' }] }] },
+    { optionTypeName: 'Hanging', optionValues: [{ optionValueId: 80, optionValueName: 'Sawtooth' }] }]);
+  assert.deepEqual(other.map(o => [o.id, o.name, o.group]), [[77, 'Black Floating', 'Frame'], [80, 'Sawtooth', 'Hanging']]);
+  assert.equal(chooseOptions('FC', other, 'black').frame.id, 77);
+  // Nothing readable: the message says what the answer looked like.
+  assert.equal(flattenOptions([{ foo: 'x' }]).length, 0);
+  assert.equal(optionsShape([{ foo: 'x', bars: [{ a: 1 }] }]), '1 entries like {foo, bars[1]}, each inner entry like {a}');
+  assert.equal(optionsShape([]), 'an empty list');
 });
