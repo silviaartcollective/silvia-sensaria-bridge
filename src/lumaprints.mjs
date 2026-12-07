@@ -180,25 +180,45 @@ export function lumaprintsOrderItem({ externalItemId, subcategoryId, width, heig
     orderItemOptions: optionIds.map(Number) };
 }
 
+// The documentation gives the order's shipments as GET /shipments/{orderNumber};
+// /orders/{orderNumber}/shipments is asked too, in case. Not found: none yet.
 export async function getLumaprintsOrderTracking(orderNumber, { fetchImpl } = {}) {
   const id = encodeURIComponent(String(orderNumber || '').trim());
-  const [order, shipments] = await Promise.all([
-    lumaprintsRequest(`/orders/${id}`, { fetchImpl }),
-    lumaprintsRequest(`/orders/${id}/shipments`, { fetchImpl }).catch(error => { if (error?.kind === 'not-found') return []; throw error; })
-  ]);
-  return { order, shipments: listOf(shipments, 'shipments') || [] };
+  const none = error => { if (error?.kind === 'not-found' || /\b404\b/.test(String(error?.message))) return null; throw error; };
+  const order = await lumaprintsRequest(`/orders/${id}`, { fetchImpl });
+  const shipments = [];
+  for (const path of [`/shipments/${id}`, `/orders/${id}/shipments`]) {
+    const payload = await lumaprintsRequest(path, { fetchImpl }).catch(none);
+    if (payload) shipments.push(payload);
+  }
+  return { order, shipments };
 }
 
-// Shipped packages with tracking. The response field names come from the
-// documentation's examples and are read defensively.
+// Shipped packages with tracking, from the order and its shipments. Field
+// names are read defensively (tracking number, carrier and link under the
+// names Lumaprints may use), anywhere in the response.
+const TRACKING_KEYS = ['trackingNumber', 'tracking_number', 'trackingCode', 'tracking_code', 'trackingNo', 'trackingId', 'tracking'];
+const CARRIER_KEYS = ['carrier', 'carrierName', 'carrier_name', 'shippingCarrier', 'courier'];
+const URL_KEYS = ['trackingUrl', 'tracking_url', 'trackingLink', 'trackingURL'];
+const pick = (object, keys) => { for (const key of keys) { const value = object?.[key]; if (typeof value === 'string' && value.trim()) return value.trim(); if (typeof value === 'number') return String(value); } return ''; };
+function trackingRows(value, out = [], depth = 0) {
+  if (!value || typeof value !== 'object' || depth > 5) return out;
+  if (Array.isArray(value)) { for (const item of value) trackingRows(item, out, depth + 1); return out; }
+  const numbers = pick(value, TRACKING_KEYS);
+  const list = Array.isArray(value.trackingNumbers) ? value.trackingNumbers : [];
+  if (numbers || list.length) {
+    for (const number of numbers ? [numbers] : list.map(n => typeof n === 'object' ? pick(n, TRACKING_KEYS) || pick(n, ['number', 'value']) : String(n)))
+      out.push({ trackingNumber: number, carrier: pick(value, CARRIER_KEYS), trackingUrl: pick(value, URL_KEYS), shipmentId: String(value.id ?? value.shipmentId ?? '') });
+  }
+  for (const [key, child] of Object.entries(value)) if (child && typeof child === 'object' && key !== 'recipient' && key !== 'shippingAddress') trackingRows(child, out, depth + 1);
+  return out;
+}
 export function lumaprintsShipments(payload) {
   const order = payload?.order?.data || payload?.order || {};
   const status = String(order?.orderStatus || order?.status || 'unknown').toLowerCase();
-  const rows = [...(payload?.shipments || []), ...(Array.isArray(order?.shipments) ? order.shipments : [])];
   const seen = new Set();
-  const shipments = rows.map(s => ({ trackingNumber: String(s?.trackingNumber || s?.tracking_number || s?.trackingCode || ''),
-    trackingUrl: String(s?.trackingUrl || s?.tracking_url || ''), carrier: String(s?.carrier || s?.carrierName || s?.shippingCarrier || ''),
-    shipmentId: String(s?.id ?? s?.shipmentId ?? ''), status: 'shipped', source: 'lumaprints_api' }))
-    .filter(s => s.trackingNumber && !seen.has(s.trackingNumber) && seen.add(s.trackingNumber));
+  const shipments = trackingRows([order, payload?.shipments || []])
+    .map(s => ({ ...s, trackingNumber: String(s.trackingNumber || '').trim(), status: 'shipped', source: 'lumaprints_api' }))
+    .filter(s => s.trackingNumber && !/^https?:/i.test(s.trackingNumber) && !seen.has(s.trackingNumber) && seen.add(s.trackingNumber));
   return { status, shipments };
 }
