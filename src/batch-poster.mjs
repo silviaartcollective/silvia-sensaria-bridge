@@ -7,6 +7,7 @@
 // The job is kept in R2, so the page can be closed and a stopped batch
 // resumed: every step is skipped once it is done.
 
+import { describeError } from './error-text.mjs';
 export const MAX_BATCH = 20;
 const LANES = 3;                 // artworks worked on at the same time
 const MOCKUP_POLL_MS = 5000;
@@ -74,6 +75,26 @@ export async function batchStatus(deps) {
 }
 
 // Uploads finishing together are added one after another, so none is lost.
+// A long file name shortened for the batch, keeping its extension (the upload
+// is stored under it: a name cut to 120 characters lost ".png", and the
+// artwork's upload was then looked for as a .jpg and not found).
+export function shortFilename(name, max = 120) {
+  const text = String(name || 'artwork');
+  if (text.length <= max) return text;
+  const ext = /\.[A-Za-z0-9]{1,5}$/.exec(text)?.[0] || '';
+  return text.slice(0, max - ext.length - 1) + '…' + ext;
+}
+// The stages an artwork goes through, as the page names them when one fails.
+export const STAGES = {
+  upload: 'Checking the uploaded artwork',
+  artwork: 'Artwork ID and R2 storage',
+  mockupsStart: 'Starting the mockups (preset and PC worker queue)',
+  mockups: 'Making the mockups on the PC worker',
+  seo: 'Writing the SEO with ChatGPT',
+  mockupsSave: 'Saving the mockups to the artwork (R2)',
+  draft: 'Creating the Etsy draft',
+  setup: 'Setting up the draft (preset photos, mockups, video, variants, template)'
+};
 export function addToBatch(deps, artwork) {
   const added = adding.catch(() => {}).then(() => addNow(deps, artwork));
   adding = added;
@@ -87,7 +108,7 @@ async function addNow(deps, { stageId, filename, contentType, size, previewKey =
   }
   if (batch.items.length >= MAX_BATCH) throw Error('A batch holds ' + MAX_BATCH + ' artworks. Publish it and start a new one.');
   if (batch.items.some(item => item.stageId === stageId)) return batch;
-  batch.items.push({ n: batch.items.length + 1, filename: String(filename || 'artwork').slice(0, 120), stageId,
+  batch.items.push({ n: batch.items.length + 1, filename: shortFilename(filename), stageId,
     contentType: String(contentType || ''), size: Number(size) || 0, previewKey: String(previewKey || ''),
     preset: String(preset || '').slice(0, 120), width: Number(width) || 0, height: Number(height) || 0,
     status: 'waiting', step: 'Waiting', artworkId: '', orientation: '', mockupJobId: '', mockups: null,
@@ -138,7 +159,7 @@ export async function retryItem(deps, n) {
   if (control?.stop) throw Error('The batch is still stopping; try again in a moment.');
   const item = job.items.find(entry => entry.n === Number(n));
   if (item?.status !== 'failed') throw Error('That artwork has not failed: refresh the page.');
-  item.status = 'waiting'; item.error = ''; item.step = 'Waiting';
+  item.status = 'waiting'; item.error = ''; item.failedStage = ''; item.step = 'Waiting';
   job.paused = false;
   await save(deps);
   run(deps);
@@ -151,16 +172,19 @@ export async function resumeBatch(deps, { retryFailed = false } = {}) {
   job.paused = false;
   for (const item of job.items) {
     if (item.status === 'working' && !control) item.status = 'waiting';
-    if (retryFailed && item.status === 'failed') { item.status = 'waiting'; item.error = ''; item.step = 'Waiting'; }
+    if (retryFailed && item.status === 'failed') { item.status = 'waiting'; item.error = ''; item.failedStage = ''; item.step = 'Waiting'; }
   }
   run(deps);
   return job;
 }
 
 async function processItem(deps, item, mine) {
+  let stage = STAGES.upload;
+  const at = name => { stage = name; };
   const step = async text => { item.step = text; await save(deps); };
   const stopped = () => { if (!mine.stop) return false; item.status = 'waiting'; item.step = 'Stopped'; return true; };
   const saveArtwork = async () => {
+    at(STAGES.artwork);
     await step('Saving the artwork');
     // The artwork ID is kept as soon as it exists: a retry after a failure
     // finishes that artwork (the upload already moved into it) instead of
@@ -177,6 +201,7 @@ async function processItem(deps, item, mine) {
     }
     if (stopped()) return;
     if (!item.mockupJobId) {
+      at(STAGES.mockupsStart);
       await step('Starting the mockups');
       const started = await deps.startMockups(item);
       item.mockupJobId = started.jobId;
@@ -188,6 +213,7 @@ async function processItem(deps, item, mine) {
     const seo = item.seo ? Promise.resolve(item.seo) : deps.writeSeo(item);
     seo.catch(() => {});
     let mockups;
+    at(STAGES.mockups);
     for (;;) {
       mockups = await deps.mockupStatus(item.mockupJobId);
       item.mockups = { total: mockups.total, done: mockups.done, failed: mockups.failed };
@@ -199,6 +225,7 @@ async function processItem(deps, item, mine) {
     }
     if (!mockups.completedIds.length) throw Error('No mockup could be made for this artwork on the PC.');
     if (!item.seo) {
+      at(STAGES.seo);
       await step('Writing the SEO with ChatGPT');
       item.seo = await seo;
       await save(deps);
@@ -206,6 +233,7 @@ async function processItem(deps, item, mine) {
     if (stopped()) return;
     // Only now, as in the Product Creator, the artwork gets its ID and R2 folder.
     if (!item.artworkId) await saveArtwork();
+    at(STAGES.mockupsSave);
     if (item.mockupsFromStaging && !item.mockupsLinked) {
       await deps.linkMockups(item);
       item.mockupsLinked = true;
@@ -224,21 +252,26 @@ async function processItem(deps, item, mine) {
     // A draft whose setup failed is set up again too (Try again): its old
     // "failed" would otherwise be read back at once and nothing redone.
     for (let attempt = 1; ; attempt++) {
+      at(STAGES.draft);
       if (!item.listingId || attempt > 1 || (await deps.draftSetup(item.artworkId)).status === 'failed') {
         await step('Creating the Etsy draft');
         item.listingId = await deps.createDraft(item);
         await save(deps);
       }
+      at(STAGES.setup);
       await step('Adding photos, video and variants to the draft');
       const setup = await waitForSetup(deps, item, mine);
       if (setup === 'stopped') { item.status = 'waiting'; item.step = 'Stopped'; return; }
       if (setup === 'completed') break;
       if (setup !== 'interrupted' || attempt >= 2) throw Error('The draft setup did not finish: ' + setup);
     }
-    item.status = 'ready'; item.step = 'Draft ready';
+    item.status = 'ready'; item.step = 'Draft ready'; item.failedStage = '';
   } catch (error) {
-    item.status = 'failed'; item.step = 'Failed';
-    item.error = String(error?.message || error).slice(0, 400);
+    item.status = 'failed'; item.step = 'Failed'; item.failedStage = stage;
+    item.error = describeError(error).slice(0, 400);
+    // In the Render logs too, with the stage and the error's own name and status.
+    console.error('[daily listings] artwork ' + item.n + ' (' + item.filename + ') failed at "' + stage + '": ' + item.error +
+      (error?.name && error.name !== 'Error' ? ' [' + error.name + (error?.$metadata?.httpStatusCode ? ' ' + error.$metadata.httpStatusCode : '') + ']' : ''));
   }
 }
 async function waitForSetup(deps, item, mine) {
