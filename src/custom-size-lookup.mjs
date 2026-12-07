@@ -484,6 +484,13 @@ export async function boundedCustomProvider(key, operation, timeoutMs = CUSTOM_L
   }finally{clearTimeout(timer);}
 }
 
+// Each provider's quote for a request, kept 15 minutes, so a refresh of one
+// provider (Printify after its prices were captured) does not check all the
+// others again.
+const recentQuotes = new Map();
+const RECENT_QUOTES_MS = 15 * 60 * 1000;
+export function forgetRecentCustomQuotes() { recentQuotes.clear(); }
+
 export async function lookupCustomSize({
   countryCode,
   productCode,
@@ -491,7 +498,8 @@ export async function lookupCustomSize({
   height,
   frame,
   shippingMode = 'auto',
-  previewOnly = false
+  previewOnly = false,
+  refreshOnly = null
 } = {}) {
   const country = normalizeCountry(countryCode);
   const requestedShippingMode = customShippingMethod(shippingMode);
@@ -531,12 +539,21 @@ export async function lookupCustomSize({
     ['lumaprints', () => scannedRecord('Lumaprints', scanLumaprintsComparisonRows, row, country)],
     ['gooten', () => scannedRecord('Gooten', scanGootenComparisonRows, row, country)]
   ];
+  // refreshOnly: those providers are checked again; the others come from the
+  // comparison just made for the same request (all are checked if there is none).
+  const quoteKey = [country, product, size, resolvedFrame].join('|');
+  const recent = recentQuotes.get(quoteKey);
+  const reuse = Array.isArray(refreshOnly) && refreshOnly.length && recent && Date.now() - recent.at < RECENT_QUOTES_MS ? recent.records : null;
   const quotes = previewOnly
     ? providerTasks.map(([key]) => providerRecord({
         provider: PROVIDER_NAMES[key],
         status:'checking',reason:'Live supplier quote has not completed yet.'
       }))
-    : await Promise.all(providerTasks.map(([key, fn]) => boundedCustomProvider(key, fn)));
+    : await Promise.all(providerTasks.map(([key, fn]) => reuse && !refreshOnly.includes(key) && reuse[key] ? reuse[key] : boundedCustomProvider(key, fn)));
+  if (!previewOnly) {
+    recentQuotes.set(quoteKey, { at: Date.now(), records: Object.fromEntries(providerTasks.map(([key], index) => [key, quotes[index]])) });
+    if (recentQuotes.size > 50) recentQuotes.delete(recentQuotes.keys().next().value);
+  }
   const [prodigi,printify,gelato,printshrimp,artelo,printful,lumaprints,gooten] = quotes;
 
   const raw = {
