@@ -219,7 +219,7 @@ function render(data){
  const missingOffers=(printifyRow.meta?.offers||[]).filter(item=>item.productionUsd==null);
  libraryCard.style.display=missingOffers.length?'block':'none';
  libraryStatus.textContent=missingOffers.length
-   ? missingOffers.length+' Printify size/printer matches have no print price yet. Capture them below to include Printify (this runs the comparison once more).'
+   ? missingOffers.length+' Printify size/printer matches have no print price yet. They are captured automatically after the comparison, then only Printify is checked again.'
    : 'All Printify matching offers have production prices, or no shippable provider exists.';
  rows.innerHTML=order.map(name=>{const r=byProvider[name]||{};const rank=ranking.get(name);const detail=[r.reason,r.basis,r.meta?.sku?'SKU '+r.meta.sku:'',r.meta?.printProvider?'Printify: '+r.meta.printProvider:'',r.meta?.deliveryDays?.min!=null?'Delivery '+r.meta.deliveryDays.min+'–'+r.meta.deliveryDays.max+' days':'',r.provider==='Gelato'&&r.meta?.shippingCountryMinimumUsd!=null?'Country minimum shipping '+money(r.meta.shippingCountryMinimumUsd)+' vs average '+money(r.meta.shippingCountryAverageUsd)+'; recipient checkout may differ':''].filter(Boolean).join(' · ');return '<tr><td class="rank">'+(rank||'—')+'</td><td><strong>'+esc(name)+'</strong></td><td>'+statusPill(r)+'</td><td>'+money(r.productCost)+'</td><td>'+money(r.shippingCost)+'</td><td>'+money(r.totalUsd)+'</td><td>'+money(r.modeledLandedUsd)+'</td><td>'+money(providerProfits[name.toLowerCase()]?.planningProfitUsd)+'</td><td>'+money(providerProfits[name.toLowerCase()]?.quotedProfitUsd)+'</td><td class="detail">'+esc(detail||'—')+offerBreakdown(r,activeMode)+'</td></tr>';}).join('');
  tableWrap.classList.add('show');empty.style.display='none';
@@ -335,7 +335,7 @@ customCropButton.addEventListener('click',async()=>{
 });
 shippingMode.addEventListener('change',()=>{if(lastLookupData)render(lastLookupData);});
 // Printify shows print prices only on products in the shop. Missing ones are
-// captured when asked (Printify card): the app makes a private, unpublished test product,
+// captured automatically: the app makes a private, unpublished test product,
 // reads its prices for every size, deletes it, and keeps the prices.
 async function capturePrintifyPrices(){
  libraryButton.disabled=true;
@@ -371,7 +371,9 @@ async function capturePrintifyPrices(){
 }
 libraryButton.addEventListener('click',async()=>{
  if(!window.confirm('Capture the missing Printify print prices for this size? For each Printify product and printer without a price, the app makes a private, unpublished test product in your Printify shop, reads its prices and deletes it right away. Nothing is published or ordered.'))return;
- if(await capturePrintifyPrices())await runLookup();
+ if(!await capturePrintifyPrices())return;
+ try{render(await requestCustomQuote({...currentBody(),refreshOnly:['printify']},45000));status.textContent='Printify updated with its captured prices.';}
+ catch(error){status.textContent='Printify prices were captured but the refresh failed: '+String(error?.message||error);}
 });
 async function requestCustomQuote(body,maxWaitMs){
   const response=await fetch('/api/custom-size/lookup',{
@@ -383,27 +385,45 @@ async function requestCustomQuote(body,maxWaitMs){
   if(!response.ok||!data.ok)throw Error(data.error||'Custom lookup failed (HTTP '+response.status+').');
   return data;
 }
-// One comparison per click. Printify prices it lacks are not fetched with a
-// second full comparison: the Printify card offers them (Capture, then one
-// refreshed comparison) only when asked.
+// One comparison per click. Printify prices it lacks are then captured by
+// themselves (private test products, deleted at once) and only Printify is
+// checked again, the other suppliers' quotes being kept.
 let looking=false;
+const autoCaptured=new Set();
 button.addEventListener('click',async()=>{
   if(looking)return;
   looking=true;
   try{
-    await runLookup();
-  }finally{looking=false;}
+    let data=await runLookup();
+    const key=[country.value,product.value,width.value,height.value,product.value==='FC'?frame.value:''].join('|');
+    const missing=d=>(Object.values(d?.suppliers||{}).find(r=>r.provider==='Printify')?.meta?.offers||[]).filter(item=>item.productionUsd==null).length;
+    if(!data||!missing(data)||autoCaptured.has(key))return;
+    autoCaptured.add(key);
+    button.disabled=true;
+    for(let round=1;round<=3&&missing(data);round++){
+      const before=missing(data);
+      status.textContent='Comparison done. Getting Printify\u2019s missing print prices (private test products, deleted right away)…';
+      const captured=await capturePrintifyPrices();
+      if(!captured||!(captured.captured>0))break;
+      status.textContent='Updating Printify with its captured prices…';
+      try{data=await requestCustomQuote({...currentBody(),refreshOnly:['printify']},45000);render(data);lastLookupData=data;}
+      catch(error){status.textContent='Printify prices were captured but the refresh failed: '+String(error?.message||error);break;}
+      if(missing(data)>=before)break;
+    }
+    status.textContent=missing(data)?'Comparison done. Some Printify prices could not be captured (see the Printify card).':'Comparison done, with Printify\u2019s captured prices.';
+  }finally{looking=false;button.disabled=false;}
 });
+function currentBody(){
+  return {countryCode:country.value.trim().toUpperCase(),productCode:product.value,
+    width:Number(width.value),height:Number(height.value),
+    frame:product.value==='FC'?frame.value:'',shippingMode:shippingMode.value};
+}
 async function runLookup(){
   let result=null;
   button.disabled=true;button.innerHTML='<span class="spinner"></span>Checking providers…';
   status.className='status';
   status.textContent='Retrieving the captured Sensaria price first…';
-  const body={
-    countryCode:country.value.trim().toUpperCase(),productCode:product.value,
-    width:Number(width.value),height:Number(height.value),
-    frame:product.value==='FC'?frame.value:'',shippingMode:shippingMode.value
-  };
+  const body=currentBody();
   try{
     // Show a useful quote immediately even if a live supplier catalog stalls.
     try{

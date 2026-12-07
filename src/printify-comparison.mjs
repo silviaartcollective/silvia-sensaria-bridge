@@ -279,7 +279,10 @@ export async function scanPrintifyComparisonRows({ rows = [], countryCode, fresh
   const loaded = await loadCatalog({ fresh });
   const catalog = loaded.rows || [];
   const shopCosts = loaded.shopCosts || new Map();
-  const savedCosts = loaded.savedCosts || {};
+  // The saved prices as they are now (the catalog is cached for hours, but
+  // prices captured from test products since then must count at once).
+  const latestLibrary = await loadPrintifyCostLibrary().catch(() => null);
+  const savedCosts = latestLibrary?.variants || loaded.savedCosts || {};
   const country = String(countryCode || '').trim().toUpperCase();
   const result = new Map();
 
