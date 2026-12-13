@@ -1,4 +1,4 @@
-import {parseFulfillmentSku,shippingAddressDigest,quoteSignature} from './regular-order-routing.mjs';
+import {parseFulfillmentSku,shippingAddressDigest,quoteSignature,planItems} from './regular-order-routing.mjs';
 
 export function validateSensariaCsvOrder(order,receipt,shopId) {
   const review=order?.review||{};
@@ -25,17 +25,22 @@ export function validateSensariaCsvOrder(order,receipt,shopId) {
      String(plan.shopId)!==String(shopId) ||
      (receipt.shop_id && String(receipt.shop_id)!==String(shopId)))
     throw new Error('Etsy receipt does not match the authorized shop and recommendation.');
+  // Every item of a combined order is one CSV row; each must match the plan.
   const lines=Array.isArray(receipt?.transactions)?receipt.transactions:[];
-  if(lines.length!==1 || Number(lines[0]?.quantity)!==1)
-    throw new Error('Only one-item Etsy receipts can use the automatic supplier CSV.');
-  const parsed=parseFulfillmentSku(lines[0].sku);
-  if(String(plan.sku)!==parsed.sku ||
-     String(plan.artworkId)!==parsed.artworkId ||
-     String(plan.size)!==parsed.size ||
-     String(plan.productCode)!==parsed.productCode ||
+  const items=planItems(plan);
+  if(!lines.length || lines.length!==items.length)
+    throw new Error('Etsy purchase details changed. Refresh supplier recommendation before CSV download.');
+  const parsedLines=lines.map(line=>parseFulfillmentSku(line.sku));
+  const changed=parsedLines.some((parsed,index)=>{
+    const item=items[index];
+    return String(item.sku)!==parsed.sku||String(item.artworkId)!==parsed.artworkId||String(item.size)!==parsed.size||
+      String(item.productCode)!==parsed.productCode||Number(item.quantity||1)!==Number(lines[index].quantity||1);
+  });
+  if(changed ||
      String(plan.countryCode)!==String(receipt.country_iso||'').toUpperCase() ||
      plan.addressDigest!==shippingAddressDigest(receipt))
     throw new Error('Etsy purchase details changed. Refresh supplier recommendation before CSV download.');
+  const parsed=parsedLines[0];
   // A quote's short-lived price estimate is not a production-file expiry:
   // the CSV is downloaded for manual submission, never an automatic purchase.
   // Payment, address, SKU, provider, plan signature and duplicate-order safety

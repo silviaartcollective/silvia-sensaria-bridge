@@ -67,17 +67,36 @@ async function loadChatGpt(){
  totals();
 }
 const money=cents=>(Number(cents)/100).toLocaleString(undefined,{style:'currency',currency});
-// The month in this computer's time zone.
+// The month's time zone: this computer's (''), UTC or Eastern, chosen to match
+// the clock Etsy's monthly Activity summary uses (remembered on this computer).
+const ZONE_KEY='feesMonthZone';
+const zone=()=>el('lf-zone').value||'';
+// A time's calendar parts in the chosen zone.
+function zoneParts(ms,tz=zone()){
+ if(!tz){const d=new Date(ms);return {y:d.getFullYear(),m:d.getMonth()+1,d:d.getDate(),h:d.getHours(),mi:d.getMinutes(),s:d.getSeconds()};}
+ const p=new Intl.DateTimeFormat('en-US',{timeZone:tz,hourCycle:'h23',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',second:'numeric'}).formatToParts(new Date(ms));
+ const g=type=>Number(p.find(part=>part.type===type)?.value||0);
+ return {y:g('year'),m:g('month'),d:g('day'),h:g('hour')%24,mi:g('minute'),s:g('second')};
+}
+// Midnight on a date in the chosen zone, as a time (ms).
+function zoneMidnight(year,month,day,tz=zone()){
+ if(!tz)return +new Date(year,month-1,day);
+ const wall=Date.UTC(year,month-1,day);let at=wall;
+ for(let i=0;i<3;i++){const q=zoneParts(at,tz);at=wall-(Date.UTC(q.y,q.m-1,q.d,q.h,q.mi,q.s)-at);}
+ return at;
+}
+const dayKey=ms=>{const q=zoneParts(ms);return q.y+'-'+String(q.m).padStart(2,'0')+'-'+String(q.d).padStart(2,'0');};
 function range(value){
  const [year,month]=value.split('-').map(Number);
- const start=new Date(year,month-1,1),end=new Date(year,month,1);
- return {min:Math.floor(start/1000),max:Math.floor(end/1000)-1,days:Math.round((end-start)/86400000),start};
+ const startMs=zoneMidnight(year,month,1),endMs=zoneMidnight(month===12?year+1:year,month===12?1:month+1,1);
+ return {min:Math.floor(startMs/1000),max:Math.floor(endMs/1000)-1,days:new Date(Date.UTC(year,month,0)).getUTCDate(),
+  start:new Date(year,month-1,1),year,month};
 }
-const thisMonth=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');};
+const thisMonth=()=>{const q=zoneParts(Date.now());return q.y+'-'+String(q.m).padStart(2,'0');};
 function row(cells){const tr=make('tr');cells.forEach((text,i)=>tr.append(make('td',i?'n':'',text)));return tr;}
 let askedEtsy=0;
 async function load(fresh=false){
- const value=el('lf-month').value||thisMonth(),{min,max,days,start}=range(value),mine=++askedEtsy;
+ const value=el('lf-month').value||thisMonth(),{min,max,days,start,year,month}=range(value),mine=++askedEtsy;
  etsyCents=null;totals();
  el('pl-days').value=String(days);plan();
  notice('Reading the month from Etsy…');el('lf-refresh').disabled=true;
@@ -98,18 +117,18 @@ async function load(fresh=false){
   el('lf-types').replaceChildren(...(listing.byType.length?listing.byType.map(item=>row([item.label,String(item.count),money(item.total)])):[row(['No listing fees this month','',''])]));
   el('lf-other').replaceChildren(...(data.other.length?data.other.map(item=>row([item.label,String(item.count),money(item.total)])):[row(['None','',''])]));
   el('lf-skipped').replaceChildren(...((data.skipped||[]).length?data.skipped.map(item=>row([item.label,String(item.count),money(item.total)])):[row(['None','',''])]));
-  // By day, in this computer's time zone.
+  // By day, in the chosen time zone.
   const perDay=new Map();
   for(const [at,cents] of data.charges){
-   const day=new Date(at*1000);const key=day.getFullYear()+'-'+String(day.getMonth()+1).padStart(2,'0')+'-'+String(day.getDate()).padStart(2,'0');
+   const key=dayKey(at*1000);
    const entry=perDay.get(key)||{count:0,total:0};entry.count+=cents>0?1:-1;entry.total+=cents;perDay.set(key,entry);
   }
   const top=Math.max(1,...[...perDay.values()].map(entry=>entry.total));
   const box=el('lf-days');box.replaceChildren();
   for(let i=0;i<days;i++){
-   const day=new Date(start.getFullYear(),start.getMonth(),i+1);
-   if(day>new Date())break;
-   const key=day.getFullYear()+'-'+String(day.getMonth()+1).padStart(2,'0')+'-'+String(day.getDate()).padStart(2,'0');
+   const day=new Date(year,month-1,i+1);
+   if(zoneMidnight(year,month,i+1)>Date.now())break;
+   const key=year+'-'+String(month).padStart(2,'0')+'-'+String(i+1).padStart(2,'0');
    const entry=perDay.get(key)||{count:0,total:0};
    const line=make('div','day'),track=make('div','track'),bar=make('span');
    bar.style.width=Math.round(100*Math.max(0,entry.total)/top)+'%';track.append(bar);
@@ -128,7 +147,9 @@ function plan(){
   perDay.toLocaleString(undefined,{style:'currency',currency:'USD'})+' a day, '+((n('pl-new')+n('pl-repost'))*n('pl-days'))+' listings)';
 }
 for(const id of ['pl-new','pl-repost','pl-days','pl-fee'])el(id).addEventListener('input',plan);
+try{const saved=localStorage.getItem(ZONE_KEY);if(saved!=null&&[...el('lf-zone').options].some(o=>o.value===saved))el('lf-zone').value=saved;}catch{}
 el('lf-month').value=thisMonth();el('lf-month').max=thisMonth();
+el('lf-zone').addEventListener('change',()=>{try{localStorage.setItem(ZONE_KEY,zone())}catch{}monthNames();void load();void loadChatGpt();});
 el('lf-month').addEventListener('change',()=>{monthNames();void load();void loadChatGpt();});
 el('lf-refresh').addEventListener('click',()=>{void load(true);void loadChatGpt();});
 monthNames();plan();void load();void loadChatGpt();

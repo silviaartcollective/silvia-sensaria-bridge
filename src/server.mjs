@@ -1,5 +1,14 @@
+import { describeError } from './error-text.mjs';
+import { createEtsyTokenStore } from './etsy-token-store.mjs';
+import { scanFirstPhotos, cropFirstPhotos, stopFirstPhotoJob, firstPhotoJobRunning, zoomedSinceSeconds } from './first-photo-crop.mjs';
+import { createConverterMapUpdater } from './converter-map-store.mjs';
 import { supplierArtworkLink, isSupplierArtworkPath, verifySupplierArtworkPath } from './supplier-artwork-link.mjs';
 import { planAddSize, addSizeToInventory } from './listing-add-size.mjs';
+import { checkRedoInput, createRedoRunner } from './listing-redo.mjs';
+import { listingIdFrom, checkCustomRequest, planCustomListing } from './custom-listing.mjs';
+import { renderCustomListingPage } from './custom-listing-page.mjs';
+import { previewLumaprintsOrder, submitLumaprintsOrderForReceipt, verifyLumaprintsSubmission } from './lumaprints-order-submission.mjs';
+import { renderListingRedoPage } from './listing-redo-page.mjs';
 import { SILVIA_SIZE_LABELS as ADD_SIZE_LABELS, silviaVariantSku as addSizeSku, retailPriceForProductKey as addSizePrice, productKeyFromVariationValues as addSizeKey, normalizeSize as addSizeNormalize, SILVIA_RETAIL_PRICE_LADDER_USD as ADD_SIZE_LADDER } from './variants.mjs';
 import { previewPrintShrimpOrder, submitPrintShrimpOrder, verifyPrintShrimpSubmission, autoSubmitPrintShrimpOrder, syncPrintShrimpAutoActivation, printShrimpSubmissionSettings } from './printshrimp-order-submission.mjs';
 import { renderPrivacyPage, renderTermsPage } from './legal-pages.mjs';
@@ -50,7 +59,7 @@ import {receivedEtsyImageIds,verifyEtsyImageReceipts} from './etsy-media-verific
 import {reserveRegularMockups,confirmRegularMockups} from './regular-mockup-uploads.mjs';
 import {mockupObjectKey,masterObjectKey} from './production.mjs';
 import { handleMockupAPI, mockupJobFromArtwork, mockupJobFromStaged } from './mockup-api.mjs';
-import { mockupOrientationOf } from './mockup-orientation.mjs';
+import { mockupOrientationOf, templateMatchesArtwork } from './mockup-orientation.mjs';
 import { addToBatch, batchStatus, batchRunning, stopBatch, resumeBatch, retryItem, resumeAfterRestart, setPublish, publishBatch, closeBatch, startOver, batchDraftBody, MAX_BATCH, mockupPresets, presetKey, templateSuits, photoOrderKey, orderForArtwork } from './batch-poster.mjs';
 import {canonicalWallArtStyle,styleAttributes,ETSY_WALL_ART_STYLES} from './etsy-style.mjs';
 import {assertSeoShopSection} from './seo-shop-section.mjs';
@@ -92,7 +101,7 @@ import { lookupCustomSize } from './custom-size-lookup.mjs';
 import { renderCustomOrdersPage } from './custom-orders-page.mjs';
 import { renderOrdersPage } from './orders-page.mjs';
 import { renderFulfillmentReviewPage } from './fulfillment-review-page.mjs';
-import { prepareRegularRoute, approveRegularRoute } from './regular-order-routing.mjs';
+import { prepareRegularRoute, approveRegularRoute, planItems } from './regular-order-routing.mjs';
 import { listOrders, readOrder, recordImportedReceipt, optionalJson, reviewKey } from './custom-order-store.mjs';
 import { automaticallyPrepareReceipt, selectAutomaticCandidates } from './auto-fulfillment.mjs';
 import { classify, quote, savePlan, approve, markOrdered } from './custom-order-workflow.mjs';
@@ -140,8 +149,7 @@ import {
   saveArtworkManifest,
   updateArtworkManifest,
   artworkFileExtension,
-  artworkContentType
-} from './artwork-storage.mjs';
+  artworkContentType, findStagedMaster } from './artwork-storage.mjs';
 import {
   buildOwnSilviaInventory,
   productKeyFromVariationValues,
@@ -355,6 +363,21 @@ function priceSyncPlanForInventory(inventory) {
   };
 }
 
+// One listing of this shop if it is active or a draft, else null: read alone,
+// not with the whole shop (once per painting, which with many paintings queued
+// ran into Etsy's rate limit).
+async function activeOrDraftShopListing(session, listingId) {
+  let listing;
+  try {
+    listing = await getListing({ listingId, keystring: session.keystring, sharedSecret: session.sharedSecret, accessToken: session.accessToken });
+  } catch (error) {
+    if (/\((404|410)\)/.test(String(error?.message))) return null;
+    throw error;
+  }
+  if (Number(listing?.shop_id) !== Number(session.shop.shop_id)) return null;
+  return ['active', 'draft'].includes(String(listing.state)) ? listing : null;
+}
+
 async function allShopListingsForPriceSync(session) {
   const shopArgs = {
     shopId: session.shop.shop_id,
@@ -467,6 +490,11 @@ async function loadListingConverterMap() {
     return { version: 1, listings: {} };
   }
 }
+
+const updateListingConverterMap=createConverterMapUpdater({
+  read:async()=>{try{return await getJsonObject(LISTING_CONVERTER_MAP_KEY)}catch(error){if(isMissingR2Object(error))return null;throw error}},
+  save:map=>saveListingConverterMap(map)
+});
 
 async function saveListingConverterMap(map) {
   const next = {
@@ -1033,13 +1061,12 @@ function batchDeps(){
     reserveArtwork:async(item,onReserved=async()=>{})=>{
       let artworkId=item.reservedArtworkId||'';
       if(!artworkId){
-        const staged=stagedMasterObjectKey(item.stageId,item.filename);
-        const info=await artworkObjectInfo(staged).catch(()=>null);
+        const info=await findStagedMaster(item.stageId,item.filename);
         if(!info)throw Error('The uploaded file is no longer in temporary storage (kept 3 days). Start over and add this artwork again.');
         if(item.size&&Number(info.size)!==Number(item.size))
           throw Error('The upload of this file did not finish ('+Math.round(Number(info.size)/1048576)+' of '+Math.round(Number(item.size)/1048576)+' MB arrived). Start over and add this artwork again.');
         artworkId=(await reserveArtworkUpload({title:'',orientation:'auto',
-          master:{filename:item.filename,contentType:item.contentType,size:item.size},mockups:[],stagedMaster:{stageId:item.stageId}})).artworkId;
+          master:{filename:item.filename,contentType:item.contentType,size:item.size},mockups:[],stagedMaster:{stageId:item.stageId,key:info.key}})).artworkId;
         await onReserved(artworkId);
       }
       const manifest=await completeArtworkUpload(artworkId);
@@ -1051,20 +1078,17 @@ function batchDeps(){
       const layout=item.orientation,[templates,media,orders]=await Promise.all([listMockupTemplates(),presetMediaStatus(),loadPhotoOrders()]);
       const preset=mockupPresets(templates).find(entry=>presetKey(entry.name)===presetKey(item.preset));
       if(!preset)throw Error('The mockup preset "'+(item.preset||'(none)')+'" is not a folder in the PC mockup folder any more. Choose a preset, then try again.');
-      // With an arranged order, the PSDs placed within Etsy's 20 photos; else the first that fit.
-      const presetImages=presetImagesOf(media),room=ETSY_PHOTO_LIMIT-presetImages.length;
-      const plan=presetPhotoPlan(preset,layout,{presetImages,orders});
-      const ids=plan.saved?plan.order.slice(0,ETSY_PHOTO_LIMIT).filter(id=>id.startsWith('generated:')).map(id=>id.slice(10)):
-        preset.templates.filter(t=>templateSuits(t,layout)).map(t=>t.id).slice(0,room);
+      const ids=presetMockupIds(preset,layout,{media,orders});
       if(!ids.length)throw Error(preset.name+' has no '+LAYOUT_NAMES[layout]+' mockups. Add some to its folder on the PC '+
         '(or set their orientation in the Product Creator), then try again.');
       // queue:'batch': the PC makes these oldest first, after any Product Creator mockups.
-      const job=item.artworkId?await mockupJobFromArtwork({artworkId:item.artworkId,templateIds:ids,queue:'batch'}):
-        await mockupJobFromStaged({stagedKey:stagedMasterObjectKey(item.stageId,item.filename),filename:item.filename,
-          templateIds:ids,orientation:layout,queue:'batch'}).catch(error=>{
-          throw /not found|NoSuchKey|404/i.test(String(error?.message||error))
-            ?Error('The uploaded file is no longer in temporary storage (kept 3 days). Start over and add this artwork again.'):error;
-        });
+      let job;
+      if(item.artworkId)job=await mockupJobFromArtwork({artworkId:item.artworkId,templateIds:ids,queue:'batch'});
+      else{
+        const staged=await findStagedMaster(item.stageId,item.filename);
+        if(!staged)throw Error('The uploaded file is no longer in temporary storage (kept 3 days). Start over and add this artwork again.');
+        job=await mockupJobFromStaged({stagedKey:staged.key,filename:item.filename,templateIds:ids,orientation:layout,queue:'batch'});
+      }
       return {jobId:job.id,total:job.templates.length};
     },
     // Mockups made before the artwork had an ID now belong to it.
@@ -1074,7 +1098,8 @@ function batchDeps(){
     },
     // Start over: a master that never got an artwork ID, and its preview, are removed.
     discardUpload:async item=>{
-      await deleteArtworkObject(stagedMasterObjectKey(item.stageId,item.filename)).catch(()=>{});
+      const staged=await findStagedMaster(item.stageId,item.filename).catch(()=>null);
+      if(staged)await deleteArtworkObject(staged.key).catch(()=>{});
       if(item.previewKey)await deleteArtworkObject(item.previewKey).catch(()=>{});
     },
     mockupStatus:async jobId=>{
@@ -1298,16 +1323,34 @@ async function renewalSeo(listingId){
 // draft of its artwork gets today, so a renewed listing does not keep old sizes
 // or prices. A listing the app did not make has no artwork to build them for:
 // it is copied as it is (null). Its shop section, materials and photos stay.
-async function repostTemplate({listing,inventory,properties},{style=''}={}){
+// The listing settings chosen on the Redo listing page, as Etsy fields.
+function listingSettingsPatch(settings){
+  const patch={},id=value=>Number(value)>0?Number(value):0;
+  if(id(settings.shipping_profile_id))patch.shipping_profile_id=id(settings.shipping_profile_id);
+  if(id(settings.return_policy_id))patch.return_policy_id=id(settings.return_policy_id);
+  if(settings.production_partner_id!==undefined)patch.production_partner_ids=id(settings.production_partner_id)?[id(settings.production_partner_id)]:[];
+  for(const key of ['who_made','when_made'])if(settings[key])patch[key]=settings[key];
+  for(const key of ['is_supply','should_auto_renew'])if(typeof settings[key]==='boolean')patch[key]=settings[key];
+  return patch;
+}
+async function applyListingStyle(listingId,style){
+  if(!canonicalWallArtStyle(style))return;
+  const session=await getEtsySession();
+  const result=await applyAllListingAttributes({session,listingId,body:{listing_style:style},
+    properties:await getCachedTaxonomyProperties(session,listingDefaults.taxonomyId)});
+  const failed=result.results?.filter(item=>!item.applied&&!item.optional)||[];
+  if(failed.length)throw Error('Etsy did not take the style: '+failed.map(item=>item.warning).join('; '));
+}
+async function repostTemplate({listing,inventory,properties},{style='',artworkId:named='',readiness:chosenReadiness=0}={}){
   let artworkId='',manifest=null;
-  try{artworkId=artworkIdFromInventory(inventory);if(artworkId)manifest=await loadArtworkManifest(artworkId)}catch{}
+  try{artworkId=named||artworkIdFromInventory(inventory);if(artworkId)manifest=await loadArtworkManifest(artworkId)}catch{}
   if(!manifest||manifest.status!=='ready')return null;
   const session=await getEtsySession();
   if(!batchDefaultsCache.value||Date.now()-batchDefaultsCache.at>10*60*1000)
     batchDefaultsCache={at:Date.now(),value:await batchShopDefaults(session)};
   const {preset,templates}=batchDefaultsCache.value,layout=listingLayoutForManifest(manifest);
   const body=batchDraftBody({artworkId,layout,seo:{title:listing.title,description:'',tags:[]},preset,template:templates[layout]||{}});
-  const readiness=body.readiness_state_id||Number(listing.readiness_state_id)||null;
+  const readiness=Number(chosenReadiness)||body.readiness_state_id||Number(listing.readiness_state_id)||null;
   if(!readiness)throw Error('Choose the processing profile in Listings → Templates → '+LAYOUT_NAMES[layout]+' first.');
   const variants=buildOwnSilviaInventory({artworkId,catalog:products,readinessStateId:readiness,defaultQuantity:999,orientation:layout});
   // ChatGPT's style for a renewal, else the one the listing has.
@@ -1331,15 +1374,16 @@ async function repostTemplate({listing,inventory,properties},{style=''}={}){
 // A reposted listing that the converter linked to its artwork stays linked:
 // the new listing takes the old one's place in the converter map.
 async function relinkReposted(oldId,newId){
-  const mapping=await loadListingConverterMap(),source=mapping.listings?.[String(oldId)];
-  if(!(source?.status==='converted'&&source.artworkId))return;
+  await updateListingConverterMap(mapping=>{
+  const source=mapping.listings?.[String(oldId)];
+  if(!(source?.status==='converted'&&source.artworkId))return false;
   const nextId=String(newId),other=mapping.listings[nextId];
   if(other&&other.artworkId!==source.artworkId)
     throw new Error('Replacement is already mapped to another artwork. Review Etsy listing manually.');
   mapping.listings[nextId]={...source,listingId:Number(nextId),status:'converted',
     replacedFromListingId:Number(oldId),repostedAt:new Date().toISOString()};
   mapping.listings[String(oldId)]={...source,status:'reposted',replacedByListingId:Number(nextId)};
-  await saveListingConverterMap(mapping);
+  });
 }
 // SEO for a listing reposted with new mockups: ChatGPT's title, tags, style and
 // description; the listing keeps its shop section.
@@ -1413,7 +1457,7 @@ async function refreshListingPhotos({listingId,artworkId,orientation,preset,mock
 // variants, profiles and style. The description is built as for a new draft
 // (the orientation's template); a listing whose artwork is not in the app
 // keeps its description and variants.
-async function refreshListingDetails({listingId,artworkId,seo,template:withTemplate=true}){
+async function refreshListingDetails({listingId,artworkId,seo,template:withTemplate=true,settings=null}){
   const session=await getEtsySession(),shopId=session.shop.shop_id;
   const args={keystring:session.keystring,sharedSecret:session.sharedSecret,accessToken:session.accessToken};
   const write=listing=>withEtsyListingRetry(()=>updateListing({...args,shopId,listingId,listing}));
@@ -1423,11 +1467,18 @@ async function refreshListingDetails({listingId,artworkId,seo,template:withTempl
   const description=listingDescription((await loadListingTemplates().catch(()=>null))?.orientations?.[listingLayoutForManifest(manifest)]||null,
     listingDefaults.descriptionTemplate,{seoDescription:seo.description,shopSectionName:seo.sectionName||'',shopSectionUrl:seo.sectionUrl||''});
   const text={title:seo.title,description,tags:seo.tags,shop_section_id:Number(seo.sectionId)||listing.shop_section_id||undefined};
-  if(!withTemplate)return write(text);
-  const template=await repostTemplate({listing,inventory,properties},{style:seo.style});
+  // Redo listing: the settings chosen on its page win over the template's.
+  const chosen=settings?listingSettingsPatch(settings):{};
+  const style=settings?.listing_style||seo.style||'';
+  if(!withTemplate){
+    await write({...chosen,...text});
+    if(settings?.listing_style)await applyListingStyle(listingId,settings.listing_style);
+    return;
+  }
+  const template=await repostTemplate({listing,inventory,properties},{style,artworkId,readiness:settings?.readiness_state_id});
   if(!template)throw Error('The artwork '+artworkId+' is not ready in the app any more; its title and variants were not changed.');
   const {price,quantity,readiness_state_id,...profiles}=template.listing;
-  await write({...profiles,...text});
+  await write({...profiles,...chosen,...text});
   await withEtsyListingRetry(()=>updateListingInventory({listingId,inventory:template.inventory,...args}));
   if(template.applyAttributes)await template.applyAttributes(listingId);
 }
@@ -1458,6 +1509,31 @@ async function savedRenewalRules(){try{return checkRules(await getJsonObject(REN
 // Listing Reposter (listing-renewer.mjs). The mockup, draft and publish steps
 // are the Daily Listings batch's (batchDeps).
 const REPOST_PRESET_KEY='settings/listing-renewer/mockup-preset.json';
+// The PSDs a preset makes for an artwork of this shape: with an arranged order
+// (Daily Listings → Arrange photos), those placed within Etsy's 20 photos;
+// else the first that fit. Daily Listings, the reposter and Redo listing alike.
+function presetMockupIds(preset,layout,{media,orders}){
+  const presetImages=presetImagesOf(media),room=ETSY_PHOTO_LIMIT-presetImages.length;
+  const plan=presetPhotoPlan(preset,layout,{presetImages,orders});
+  return plan.saved?plan.order.slice(0,ETSY_PHOTO_LIMIT).filter(id=>id.startsWith('generated:')).map(id=>id.slice(10)):
+    preset.templates.filter(t=>templateSuits(t,layout)).map(t=>t.id).slice(0,room);
+}
+// Redo listing (Listings → editor): new mockups, SEO and template on the same
+// listing, made step by step as in the Product Creator (listing-redo.mjs).
+let redoRunnerInstance=null;
+const redoRunner=()=>redoRunnerInstance||=createRedoRunner({replacePhotos:refreshListingPhotos,updateDetails:refreshListingDetails,
+  markRefreshed:(listingId,info)=>changeRenewerHistory(({refreshed})=>{refreshed[String(listingId)]={...info,at:new Date().toISOString()}})});
+// The listing's artwork, found as the listing editor finds it (converter link
+// or SKUs), with its master in R2: what a redo starts from. Else why not.
+async function redoArtwork(listingId,listing){
+  const map=await loadListingConverterMap();
+  const linked=await resolveListingArtwork({listingId,listing,map});
+  if(!linked)return {reason:await unlinkedListingReason({listingId,listing,map,loadManifest:loadArtworkManifest})};
+  const manifest=linked.manifest||await loadArtworkManifest(linked.artworkId);
+  if(!manifest?.master?.key||!await artworkObjectExists(manifest.master.key))
+    return {reason:'The master file of '+linked.artworkId+' is missing from R2. Replace its production artwork in the listing editor first.'};
+  return {artworkId:linked.artworkId,layout:listingLayoutForManifest(manifest),manifest};
+}
 const listingFeesCache=new Map(); // month range → the fees read from Etsy, for 10 minutes
 function renewalDeps(){
   const batch=batchDeps();
@@ -1713,12 +1789,14 @@ async function getEtsySession({ forceRefresh = false } = {}) {
 
   const keystring = process.env.ETSY_KEYSTRING;
   const sharedSecret = process.env.ETSY_SHARED_SECRET;
-  const refreshToken = process.env.ETSY_REFRESH_TOKEN;
+  const refreshToken = etsyTokens.refreshToken();
   if (!keystring || !sharedSecret || !refreshToken) {
     throw new Error('ETSY_KEYSTRING, ETSY_SHARED_SECRET, and ETSY_REFRESH_TOKEN must be configured in Render.');
   }
 
   const token = await refreshEtsyToken({ keystring, refreshToken });
+  // Etsy's newest refresh token is kept, so the 90-day limit keeps moving.
+  if (token.refresh_token) void etsyTokens.update(token.refresh_token);
   const userId = getUserIdFromAccessToken(token.access_token);
   const shop = await getShopByOwnerUserId({
     userId,
@@ -2528,6 +2606,7 @@ async function applyAllListingAttributes({ session, listingId, body, properties 
   };
 }
 
+const etsyTokens=createEtsyTokenStore();
 async function getAuthorizedShop() {
   const { userId, shop, scope } = await getEtsySession();
   return { userId, shop, scope };
@@ -2717,19 +2796,21 @@ async function performListingConversion(body){
         await ensureConverterListingSeo(session,listingId,recoveryDescription,
           Number(recoveryListing.shop_section_id)||null);
         if(reconvert){
-          const historical=Array.isArray(prior.reconversionHistory)?prior.reconversionHistory:[];
-          if(!historical.some(entry=>entry.revision===body.revision)){
+          const latest=await updateListingConverterMap(map=>{
+            const current=map.listings[String(listingId)]||prior;
+            const historical=Array.isArray(current.reconversionHistory)?current.reconversionHistory:[];
+            if(historical.some(entry=>entry.revision===body.revision))return false;
             const when=manifest.lastArtworkReconversion?.activatedAt||new Date().toISOString();
-            mapBefore.listings[String(listingId)]={
-              ...prior,lastReconvertedAt:when,
-              reconversionCount:Math.max(0,Number(prior.reconversionCount)||0)+1,
+            map.listings[String(listingId)]={
+              ...current,lastReconvertedAt:when,
+              reconversionCount:Math.max(0,Number(current.reconversionCount)||0)+1,
               reconversionHistory:[...historical,{at:when,artworkId,
                 enabledVariants:enabled.length,revision:body.revision,
                 masterKey:manifest.master.key}].slice(-10),
               cropJobId:manifest.cropWorkerJobId
             };
-            await saveListingConverterMap(mapBefore);
-          }
+          });
+          mapBefore.listings[String(listingId)]=latest.listings[String(listingId)]||prior;
         }
         return conversionReply(200,{ok:true,verified:true,recovered:true,
           listingId,artworkId,enabledVariants:enabled.length,
@@ -2776,8 +2857,7 @@ async function performListingConversion(body){
         });
       }
 
-      const listings = await allShopListingsForPriceSync(session);
-      const listing = listings.find(item => Number(item.listing_id) === listingId);
+      const listing = await activeOrDraftShopListing(session, listingId);
       if (!listing) {
         return conversionReply(404, { ok: false, error: 'The Etsy listing is no longer active or draft.' });
       }
@@ -2802,7 +2882,7 @@ async function performListingConversion(body){
       if(expectedDescription.length>13000)
         throw Error('Corrected Etsy description exceeds 13,000 characters.');
       if(!reconvert&&!savedDescription){
-        const snapshotMap=await loadListingConverterMap();
+        await updateListingConverterMap(snapshotMap=>{
         const current=snapshotMap.listings?.[String(listingId)];
         if(!current||current.artworkId!==artworkId||current.status!=='reserved')
           throw Error('Conversion reservation changed before the description could be backed up.');
@@ -2810,7 +2890,7 @@ async function performListingConversion(body){
           ...current,originalDescription,originalShopSectionId,
           descriptionCapturedAt:new Date().toISOString()
         };
-        await saveListingConverterMap(snapshotMap);
+        });
       }
 
       const currentInventory = await getListingInventory({
@@ -2934,8 +3014,7 @@ async function performListingConversion(body){
         });
       }
 
-      const converterMap = await loadListingConverterMap();
-      converterMap.listings ||= {};
+      const converterMap = await updateListingConverterMap(converterMap=>{
       const saved = converterMap.listings[String(listingId)] || prior;
       const finishedAt = new Date().toISOString();
       converterMap.listings[String(listingId)] = {
@@ -2958,7 +3037,7 @@ async function performListingConversion(body){
         cropJobId,
         enabledVariants: variantInventory.enabledCount
       };
-      await saveListingConverterMap(converterMap);
+      });
 
       return conversionReply(200, {
         ok: true,
@@ -2976,6 +3055,23 @@ async function performListingConversion(body){
         reconversionCount: converterMap.listings[String(listingId)].reconversionCount || 0
       });
 
+}
+// A converter painting whose crops just finished joins the Etsy conversion
+// queue here, on the server: with many paintings queued the crops take a long
+// time, and the page that started them may be closed, reloaded or asleep by
+// then (the page's own request after the crops reuses this queued job).
+async function queueConverterAfterCrop(artworkId,cropJobId){
+ try{
+  const manifest=await loadArtworkManifest(artworkId);
+  if(manifest?.sourceSystem!=='gelato-listing-converter')return;
+  if(manifest.cropWorkerJobId&&manifest.cropWorkerJobId!==cropJobId)return;
+  if(!manifest.fulfillmentRatiosReady)return;
+  const listingId=Number(manifest.sourceEtsyListingId);
+  const entry=(await loadListingConverterMap()).listings?.[String(listingId)];
+  if(entry?.status!=='reserved'||entry.artworkId!==artworkId)return;
+  await enqueueConversion({listingId,artworkId});
+  void runPendingListingConversions();
+ }catch(error){console.warn('[Etsy converter] queueing '+artworkId+' after its crops:',error.message)}
 }
 let converterRunning=false;
 async function runPendingListingConversions(){
@@ -3665,7 +3761,7 @@ async function createEtsyDraft(body) {
           try{
             await updateArtworkManifest(setupId,updated=>{
               updated.etsyDraftSetup={status:'failed',listingId:draft.listing_id,
-                error:String(error?.message||error).slice(0,650),
+                error:describeError(error).slice(0,650),
                 failedAt:new Date().toISOString()};
             });
           }catch(saveError){console.error('Could not record draft setup failure:',saveError);}
@@ -4022,6 +4118,7 @@ const server = http.createServer(async (req, res) => {
           assets
         }).catch(() => {});
         recordCropWorkerHeartbeat({ workerId, busy: false });
+        if (!currentJob.size && !isStagedCropJob(currentJob)) void queueConverterAfterCrop(currentJob.artworkId, currentJob.id);
         return sendJson(res, 200, { ok: true, job });
       } catch (error) {
         return sendJson(res, 400, { ok: false, error: error?.message || String(error) });
@@ -4538,11 +4635,11 @@ const server = http.createServer(async (req, res) => {
   // diagnose and artelo-preview only read; artelo-submit sends ONE order and
   // needs the live switches, the receipt in SUPPLIER_SUBMISSION_ALLOWED_RECEIPTS
   // and a typed confirmation. Nothing here runs on its own.
-  const submissionRoute=url.pathname.match(/^\/api\/fulfillment-review\/([1-9]\d{0,19})\/(diagnose|artelo-preview|artelo-submit|artelo-verify|submission-resolve|printshrimp-preview|printshrimp-submit|printshrimp-verify)$/);
+  const submissionRoute=url.pathname.match(/^\/api\/fulfillment-review\/([1-9]\d{0,19})\/(diagnose|artelo-preview|artelo-submit|artelo-verify|submission-resolve|printshrimp-preview|printshrimp-submit|printshrimp-verify|lumaprints-preview|lumaprints-submit|lumaprints-verify)$/);
   if(submissionRoute){
     if(!requireAdminApi(req,res))return;
     const [,id,action]=submissionRoute;
-    const post=['artelo-submit','artelo-verify','submission-resolve','printshrimp-submit','printshrimp-verify'].includes(action);
+    const post=['artelo-submit','artelo-verify','submission-resolve','printshrimp-submit','printshrimp-verify','lumaprints-submit','lumaprints-verify'].includes(action);
     if(post!==(req.method==='POST'))return sendJson(res,405,{ok:false,error:'Method not allowed.'});
     if(post){
       const origin=String(req.headers.origin||'');
@@ -4559,6 +4656,7 @@ const server = http.createServer(async (req, res) => {
       if(action==='diagnose')return sendJson(res,200,{ok:true,diagnosis:await diagnoseOrder(id,{shopId,deps})});
       if(action==='artelo-verify')return sendJson(res,200,{ok:true,...await verifyArteloSubmission(id)});
       if(action==='printshrimp-verify')return sendJson(res,200,{ok:true,...await verifyPrintShrimpSubmission(id)});
+      if(action==='lumaprints-verify')return sendJson(res,200,{ok:true,...await verifyLumaprintsSubmission(id)});
       if(action==='submission-resolve')return sendJson(res,200,{ok:true,submission:await resolveSubmission(id,await readJsonBody(req))});
       // The live Etsy receipt: payment, shipping state and address as of now.
       const latest=await getShopReceipt({shopId,receiptId:id,keystring:session.keystring,
@@ -4574,6 +4672,15 @@ const server = http.createServer(async (req, res) => {
         delete preview._payload;delete preview._planSignature;
         return sendJson(res,200,{ok:true,preview});
       }
+      // Lumaprints (lumaprints-order-submission.mjs): each item's product and price
+      // looked up live, the artwork as this app's expiring link, sent once.
+      if(action==='lumaprints-preview'){
+        const preview=await previewLumaprintsOrder(id,{shopId,latestReceipt:latest,deps:printShrimpDeps});
+        delete preview._payload;
+        return sendJson(res,200,{ok:true,preview});
+      }
+      if(action==='lumaprints-submit')
+        return sendJson(res,200,{ok:true,submission:await submitLumaprintsOrderForReceipt(id,await readJsonBody(req),{shopId,latestReceipt:latest,deps:printShrimpDeps})});
       if(action==='printshrimp-submit')
         return sendJson(res,200,{ok:true,submission:await submitPrintShrimpOrder(id,await readJsonBody(req),{shopId,latestReceipt:latest,deps:printShrimpDeps})});
       if(action==='artelo-preview'){
@@ -4689,7 +4796,21 @@ const server = http.createServer(async (req, res) => {
       if(AUTO_REVIEW_ENABLED && !autoReviewPolling &&
          (!lastAutoReviewPoll || Date.now()-Date.parse(lastAutoReviewPoll)>120000))
         void reconcileNewEtsyPaidOrders();
-      return sendJson(res,200,{ok:true,...(await listOrders())});
+      const data=await listOrders();
+      // Every order names the supplier that has it: the one linked in Order
+      // Tracking (who is making it), else the one it was submitted to, else the
+      // recommendation. An order moved to another supplier shows that supplier.
+      const ledger=ledgerStore(),live=data.orders.filter(o=>!o.error);
+      for(let i=0;i<live.length;i+=8)await Promise.all(live.slice(i,i+8).map(async o=>{
+        const [record,tracking]=await Promise.all([ledger.read(o.receiptId).catch(()=>null),readTrackingRecord(o.receiptId).catch(()=>null)]);
+        // A refused order (nothing created) stays with that supplier to be sent again.
+        const placed=record?.provider&&record.state!=='fulfilled_elsewhere'?record.provider:'';
+        if(o.supplier)o.recommendedSupplier=o.supplier;
+        if(record?.state)o.submissionState=record.state;
+        if(tracking?.supplier){o.supplier=tracking.supplier;o.supplierSource='tracking';}
+        else if(placed){o.supplier=placed;o.supplierSource=['prepared','rejected'].includes(record.state)?'assigned':'submitted';}
+      }));
+      return sendJson(res,200,{ok:true,...data});
     }
     catch (error) { return sendJson(res, 500, { ok: false, error: String(error.message || error) }); }
   }
@@ -4746,19 +4867,24 @@ const server = http.createServer(async (req, res) => {
         stage('Verifying Sensaria recommendation and artwork source');
         const order=await readOrder(id);
         const {plan}=validateSensariaCsvOrder(order,latest,shopId);
-        const artwork=await resolveProviderArtworkAsset({artworkId:plan.artworkId,size:plan.size});
-        if(artwork.key!==plan.assetKey || !(await artworkObjectExists(artwork.key)))
-          throw Error('Artwork crop changed or is missing in R2. Refresh the supplier recommendation.');
+        // Every item's crop, as approved (one row per item in the CSV).
+        const items=planItems(plan);
+        for(const item of items){
+          const artwork=await resolveProviderArtworkAsset({artworkId:item.artworkId,size:item.size});
+          if(artwork.key!==item.assetKey || !(await artworkObjectExists(artwork.key)))
+            throw Error('Artwork crop'+(items.length>1?' of '+item.artworkId:'')+' changed or is missing in R2. Refresh the supplier recommendation.');
+        }
         stage('Linking the verified R2 production crop for Sensaria');
         const exported=await etsyReceiptToSensariaCsvFromR2(latest,{
           useProductionCrop:true,productionUrlExpiresIn:7*24*60*60,
           onProgress:stage
         });
-        if(exported.rows.length!==1 || !exported.sources[0]?.productionCrop ||
-           exported.sources[0]?.cropKey!==plan.assetKey ||
-           Math.max(exported.sources[0]?.width||0,exported.sources[0]?.height||0)>17500 ||
-           !exported.rows[0]?.['Product Code'] || !exported.rows[0]?.URL)
-          throw Error('Sensaria GO CSV needs the verified R2 production crop and a valid product code.');
+        if(exported.rows.length!==items.length || items.some((item,index)=>{
+             const source=exported.sources[index],row=exported.rows[index];
+             return !source?.productionCrop||source.cropKey!==item.assetKey||Math.max(source.width||0,source.height||0)>17500||
+               !row?.['Product Code']||!row?.URL;
+           }))
+          throw Error('Sensaria GO CSV needs the verified R2 production crop and a valid product code for every item.');
         stage('Finalizing verified CSV download');
         return exported.csv;
       });
@@ -5944,6 +6070,78 @@ const server = http.createServer(async (req, res) => {
 
   // Silvia-only master listings: read existing Etsy records, never bulk-edit
   // automatically. The conversion queue is unchanged and remains embedded.
+  // Custom Order Listing: an Etsy draft for one buyer's custom request (custom-listing.mjs).
+  if(req.method==='GET' && url.pathname==='/custom-listing'){
+    if(!requireAdminPage(req,res,'/custom-listing'))return;
+    return sendHtml(res,200,renderCustomListingPage());
+  }
+  if(req.method==='GET' && url.pathname==='/custom-listing-client.js'){
+    if(!requireAdminApi(req,res))return;
+    res.writeHead(200,{'content-type':'application/javascript; charset=utf-8','cache-control':'private, no-store','x-content-type-options':'nosniff'});
+    return res.end(readFileSync(new URL('./custom-listing-client.js',import.meta.url),'utf8'));
+  }
+  if(req.method==='POST' && url.pathname==='/api/custom-listings'){
+    if(!requireAdminApi(req,res))return;
+    const origin=String(req.headers.origin||''),host=String(req.headers.host||'');
+    if(!host||(origin&&origin!==String(req.headers['x-forwarded-proto']||'https')+'://'+host)||req.headers['sec-fetch-site']==='cross-site')
+      return sendJson(res,403,{ok:false,error:'Cross-site request blocked.'});
+    try{
+      const input=await readJsonBody(req);
+      const sourceId=listingIdFrom(input.source);
+      const session=await getEtsySession({forceRefresh:input.preview!==true});
+      const shopId=session.shop.shop_id,args={keystring:session.keystring,sharedSecret:session.sharedSecret,accessToken:session.accessToken};
+      const source=await getListing({listingId:sourceId,...args});
+      if(Number(source?.shop_id)!==Number(shopId))return sendJson(res,403,{ok:false,error:'That listing is not in the connected Etsy shop.'});
+      const sourceInventory=await getListingInventory({listingId:sourceId,...args});
+      let artworkId=artworkIdFromSkus(source.skus);
+      if(!artworkId){try{artworkId=artworkIdFromInventory(sourceInventory)}catch{}}
+      const readiness=(sourceInventory.products||[]).flatMap(p=>p.offerings||[]).find(o=>o?.readiness_state_id)?.readiness_state_id||source.readiness_state_id||null;
+      const images=(await getEtsyListingImages({listingId:sourceId,...args})).slice().sort((a,b)=>Number(a.rank)-Number(b.rank));
+      const sourceInfo={listingId:sourceId,title:String(source.title||''),artworkId:artworkId||'',photos:images.length,
+        photo:images[0]?.url_570xN||images[0]?.url_fullxfull||''};
+      if(input.load===true)return sendJson(res,200,{ok:true,source:sourceInfo});
+      const request=checkCustomRequest(input);
+      const plan=planCustomListing({source,artworkId,request,readinessStateId:readiness});
+      if(input.preview===true)return sendJson(res,200,{ok:true,source:sourceInfo,plan:{title:plan.title,sku:plan.sku,tags:plan.tags,
+        descriptionStart:plan.description.slice(0,400),summary:plan.summary,problems:plan.problems,photos:images.length}});
+      if(input.confirm!=='CREATE CUSTOM LISTING')return sendJson(res,400,{ok:false,error:'Explicit confirmation is required to create the draft.'});
+      if(plan.problems.length)return sendJson(res,400,{ok:false,error:plan.problems.join(' ')});
+      if(!String(session.scope||'').split(/\s+/).includes('listings_w'))return sendJson(res,403,{ok:false,error:'Etsy listings_w permission is required.'});
+      // The draft, its one variation (the SKU and price), the source's attributes and photos.
+      const draft=await createDraftListing({shopId,listing:plan.listing,...args});
+      const listingId=Number(draft.listing_id),warnings=[];
+      await withEtsyListingRetry(()=>updateListingInventory({listingId,inventory:plan.inventory,...args}));
+      const variationIds=new Set((sourceInventory.products||[]).flatMap(p=>(p.property_values||[]).map(v=>Number(v.property_id))));
+      const properties=(await getListingProperties({shopId,listingId:sourceId,...args}).catch(()=>({results:[]})))?.results||[];
+      for(const property of properties){
+        if(variationIds.has(Number(property.property_id)))continue;
+        try{await updateListingProperty({shopId,listingId,propertyId:property.property_id,valueIds:property.value_ids,values:property.values,scaleId:property.scale_id,...args});}
+        catch(error){warnings.push('Attribute '+(property.property_name||property.property_id)+' was not copied.');}
+      }
+      let copied=0;
+      for(const [index,image] of images.entries()){
+        try{
+          const url=image.url_fullxfull||image.url_570xN;
+          // The source's full-size photo, as it is (no extra zoom on the first).
+          const response=await fetch(url,{signal:AbortSignal.timeout(30000)});if(!response.ok)throw Error('HTTP '+response.status);
+          const imageBuffer=Buffer.from(await response.arrayBuffer());
+          if(imageBuffer.length<1000)throw Error('the photo download was empty');
+          await withEtsyListingRetry(()=>uploadListingImage({shopId,listingId,imageBuffer,filename:'photo-'+(index+1)+'.jpg',
+            contentType:response.headers.get('content-type')||'image/jpeg',rank:index+1,overwrite:false,altText:String(image.alt_text||''),...args}),{attempts:6,baseDelayMs:200});
+          copied++;
+        }catch(error){warnings.push('Photo '+(index+1)+' was not copied: '+String(error?.message||error).slice(0,120));}
+      }
+      await putJsonObject('custom-listings/'+listingId+'.json',{listingId,sourceListingId:sourceId,artworkId,request,sku:plan.sku,
+        title:plan.title,createdAt:new Date().toISOString(),photos:copied});
+      return sendJson(res,200,{ok:true,listingId,sku:plan.sku,photos:copied,warnings,
+        editUrl:'https://www.etsy.com/your/shops/me/listing-editor/edit/'+listingId});
+    }catch(error){return sendJson(res,400,{ok:false,error:String(error?.message||error)});}
+  }
+  // Redo listing: the Product Creator's page for a listing already on Etsy.
+  if(req.method==='GET' && url.pathname==='/listings/redo'){
+    if(!requireAdminPage(req,res,'/listings/redo'+url.search))return;
+    return sendHtml(res,200,renderListingRedoPage());
+  }
   if(req.method==='GET' && url.pathname==='/listings'){
     if(!requireAdminPage(req,res,'/listings'))return;
     return sendHtml(res,200,renderListingsPage());
@@ -5955,12 +6153,51 @@ const server = http.createServer(async (req, res) => {
       'cache-control':'private, no-store','x-content-type-options':'nosniff'});
     return res.end(js);
   }
-  if(req.method==='GET' && url.pathname==='/photo-replacer-client.js'){
+  if(req.method==='GET' && (url.pathname==='/photo-replacer-client.js'||url.pathname==='/listing-redo-client.js'||url.pathname==='/first-photo-crop-client.js')){
     if(!requireAdminApi(req,res))return;
-    const js=readFileSync(new URL('./photo-replacer-client.js',import.meta.url),'utf8');
+    const js=readFileSync(new URL('.'+url.pathname,import.meta.url),'utf8');
     res.writeHead(200,{'content-type':'application/javascript; charset=utf-8',
       'cache-control':'private, no-store','x-content-type-options':'nosniff'});
     return res.end(js);
+  }
+  // Listings → Replace a photo → Crop first photos (temporary, first-photo-crop.mjs).
+  if(url.pathname==='/api/first-photo-crop'||url.pathname.startsWith('/api/first-photo-crop/')){
+    if(!requireAdminApi(req,res))return;
+    if(req.method==='POST'&&crossSitePost(req))return sendJson(res,403,{ok:false,error:'Cross-site request blocked.'});
+    const JOB_KEY='settings/first-photo-crop/job.json';
+    const loadJob=async()=>{try{return await getJsonObject(JOB_KEY)}catch(error){if(isMissingR2Object(error))return null;throw error}};
+    const etsyArgs=async()=>{const s=await getEtsySession();return {shopId:s.shop.shop_id,keystring:s.keystring,sharedSecret:s.sharedSecret,accessToken:s.accessToken}};
+    const deps={loadJob,saveJob:job=>putJsonObject(JOB_KEY,job),pause:ms=>new Promise(resolve=>setTimeout(resolve,ms)),now:()=>Date.now(),
+      since:zoomedSinceSeconds(),listListings:photoReplacerDeps().listListings,
+      getImages:listingId=>withEtsyListingRetry(()=>photoReplacerImages(listingId),{attempts:4,baseDelayMs:400}),
+      fetchImage:etsyPhotoBuffer,
+      // At most 3000 pixels on the long side (Etsy's own recommended size): a
+      // full-size photo decoded whole ran the server out of memory.
+      zoom:buffer=>zoomForThumbnail(buffer,{maxSide:3000}),
+      uploadFirst:async({listingId,buffer,altText})=>{const args=await etsyArgs();
+        return withEtsyListingRetry(()=>uploadListingImage({...args,listingId,imageBuffer:buffer,filename:'photo-1.jpg',
+          contentType:'image/jpeg',rank:1,overwrite:true,altText}),{attempts:6,baseDelayMs:300});}};
+    try{
+      const action=url.pathname.slice('/api/first-photo-crop'.length);
+      if(req.method==='GET'&&action===''){
+        const job=await loadJob();
+        if(job&&!firstPhotoJobRunning()&&['scanning','cropping'].includes(job.status))job.status='stopped';
+        return sendJson(res,200,{ok:true,job,running:firstPhotoJobRunning(),since:new Date(deps.since*1000).toISOString()});
+      }
+      if(req.method!=='POST')return sendJson(res,405,{ok:false,error:'Method not allowed.'});
+      const body=await readJsonBody(req);
+      if(action==='/stop')return sendJson(res,200,{ok:true,stopping:stopFirstPhotoJob()});
+      const session=await getEtsySession();
+      if(!String(session.scope||'').split(/\s+/).includes('listings_w'))
+        return sendJson(res,403,{ok:false,error:'Reconnect Etsy: changing photos needs the listings_w permission.'});
+      if(action==='/scan'){void scanFirstPhotos(deps).catch(()=>{});return sendJson(res,202,{ok:true,running:true});}
+      if(action==='/crop'){
+        if(body.confirm!=='CROP FIRST PHOTOS')return sendJson(res,400,{ok:false,error:'Explicit confirmation is required: this changes photos on Etsy.'});
+        void cropFirstPhotos(deps,{listingIds:Array.isArray(body.listingIds)?body.listingIds:[]}).catch(()=>{});
+        return sendJson(res,202,{ok:true,running:true});
+      }
+      return sendJson(res,404,{ok:false,error:'Unknown action.'});
+    }catch(error){return sendJson(res,400,{ok:false,error:String(error?.message||error)})}
   }
   // Listings → Replace a photo: one photo swapped in every listing (see photo-replacer.mjs).
   if(url.pathname==='/api/photo-replacer'||url.pathname.startsWith('/api/photo-replacer/')){
@@ -6037,7 +6274,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res,200,{ok:true,...page,count:page.listings.length});
     }catch(error){return sendJson(res,502,{ok:false,error:String(error.message||error)});}
   }
-  const masterRoute=url.pathname.match(/^\/api\/master-listings\/([1-9]\d{0,19})(?:\/(details|inventory|options|add-size))?$/);
+  const masterRoute=url.pathname.match(/^\/api\/master-listings\/([1-9]\d{0,19})(?:\/(details|inventory|options|add-size|redo|redo-mockups|redo-apply))?$/);
   if(masterRoute&&(req.method==='GET'||req.method==='POST')){
     if(!requireAdminApi(req,res))return;
     const id=Number(masterRoute[1]),action=masterRoute[2]||'';
@@ -6089,8 +6326,72 @@ const server = http.createServer(async (req, res) => {
             ?String(inventoryResult.reason?.message||inventoryResult.reason):null,
           sections:Array.isArray(sections)?sections:[]});
       }
+      // Redo listing: what it starts from (the artwork, presets, sections), the
+      // mockups' progress (?job=) or the redo's own progress (?progress=1).
+      if(req.method==='GET'&&action==='redo'){
+        if(url.searchParams.get('progress'))return sendJson(res,200,{ok:true,run:redoRunner().status(id)});
+        const art=await redoArtwork(id,fresh);
+        if(!art.artworkId)return sendJson(res,200,{ok:true,listingId:id,artworkId:'',reason:art.reason,run:redoRunner().status(id)});
+        const jobId=String(url.searchParams.get('job')||'');
+        if(jobId){
+          const job=await getMockupJob(jobId);
+          if(job.artworkId!==art.artworkId)return sendJson(res,400,{ok:false,error:'These mockups belong to another artwork.'});
+          const status=await batchDeps().mockupStatus(jobId);
+          const mockups=await Promise.all(job.templates.filter(t=>t.status==='completed'&&t.outputKey).map(async t=>({id:String(t.id),
+            name:String(t.name||t.outputName||''),url:await signedArtworkUrl(t.previewKey||t.outputKey,3600).catch(()=>'')})));
+          return sendJson(res,200,{ok:true,status,mockups});
+        }
+        const [templates,images]=await Promise.all([listMockupTemplates(),getEtsyListingImages({listingId:id,...credentials}).catch(()=>[])]);
+        // The saved PSD library, as in the Product Creator: the ready templates
+        // made for this artwork's shape (a mockup job takes only those).
+        const shape=mockupOrientationOf(art.manifest);
+        const library=templates.filter(t=>t.status==='ready'&&templateMatchesArtwork(t,shape)).map(t=>({id:String(t.id),name:String(t.name||''),
+          folder:String(t.localPath||'').split('/').slice(0,-1).join(' / '),preview:'/api/batch/template-preview/'+encodeURIComponent(t.id)}));
+        const shapes={};for(const t of templates){const k=t.status&&t.status!=='ready'?'not ready':String(t.orientation||'unclassified').toLowerCase();shapes[k]=(shapes[k]||0)+1;}
+        // A run already made from this master with every template (the page
+        // opened before, or the Product Creator): reused instead of a new one.
+        let lastJob=null;
+        for(const jobId of [...(art.manifest.mockupJobIds||[])].reverse().slice(0,8)){
+          const job=await getMockupJob(String(jobId)).catch(()=>null);
+          if(!job||job.deleted||job.artworkId!==art.artworkId||job.sourceMasterKey!==art.manifest.master.key)continue;
+          const ids=new Set((job.templates||[]).map(t=>String(t.id)));
+          if(library.length&&library.every(t=>ids.has(t.id))){lastJob={id:job.id,total:job.templates.length};break;}
+        }
+        const preview=art.manifest.preview;
+        // The page starts from what the listing has now; the template fills the rest.
+        return sendJson(res,200,{ok:true,listingId:id,state:String(fresh.state||''),artworkId:art.artworkId,layout:art.layout,
+          layoutName:LAYOUT_NAMES[art.layout]||art.layout,picture:preview?.galleryKey?libraryPicture(art.artworkId,'gallery',preview.madeAt):'',
+          templateCount:templates.length,library,shapes,lastJob,limit:ETSY_PHOTO_LIMIT,workerOnline:Boolean(cropWorkerStatus().online),
+          photos:images.slice(0,ETSY_PHOTO_LIMIT).map(image=>String(image.url_570xN||image.url_fullxfull||'')).filter(Boolean),
+          current:{title:String(fresh.title||''),tags:fresh.tags||[],shop_section_id:Number(fresh.shop_section_id)||0,
+            shipping_profile_id:Number(fresh.shipping_profile_id)||0,return_policy_id:Number(fresh.return_policy_id)||0,
+            production_partner_id:Number((fresh.production_partner_ids||[])[0])||0,who_made:String(fresh.who_made||''),
+            when_made:String(fresh.when_made||''),is_supply:Boolean(fresh.is_supply),should_auto_renew:Boolean(fresh.should_auto_renew)},
+          run:redoRunner().status(id)});
+      }
       if(req.method==='POST' && action){
         const input=await readJsonBody(req);
+        if(action==='redo-mockups'||action==='redo-apply'){
+          const art=await redoArtwork(id,fresh);
+          if(!art.artworkId)return sendJson(res,400,{ok:false,error:art.reason});
+          if(action==='redo-mockups'){
+            // Every ready PSD template for the artwork's shape, as in the Product Creator.
+            const shape=mockupOrientationOf(art.manifest);
+            const ids=(await listMockupTemplates()).filter(t=>t.status==='ready'&&templateMatchesArtwork(t,shape)).map(t=>String(t.id)).slice(0,150);
+            if(!ids.length)return sendJson(res,400,{ok:false,error:'No '+(LAYOUT_NAMES[art.layout]||art.layout).toLowerCase()+' PSD templates are ready. Set their orientation in the Product Creator\'s PSD library.'});
+            // Rendered first, like the Product Creator's: someone is waiting on this page.
+            const job=await mockupJobFromArtwork({artworkId:art.artworkId,templateIds:ids});
+            return sendJson(res,200,{ok:true,jobId:job.id,total:job.templates.length,workerOnline:Boolean(cropWorkerStatus().online)});
+          }
+          const plan=checkRedoInput(input,{confirm:'REDO SILVIA LISTING'});
+          // "Keep the current section": the description template still names it.
+          const chosenSection=plan.seo.sectionId,sectionId=chosenSection||String(Number(fresh.shop_section_id)||'');
+          const section=(await seoShopContext(session)).sections.find(item=>String(item.shop_section_id)===sectionId);
+          if(chosenSection&&!section)return sendJson(res,400,{ok:false,error:'That shop section is not in the shop any more.'});
+          if(section)Object.assign(plan.seo,{sectionId:String(section.shop_section_id),sectionName:section.title,sectionUrl:sectionUrl(session.shop.shop_name||'',section.shop_section_id)});
+          const {run}=redoRunner().start(id,{artworkId:art.artworkId,orientation:art.layout,plan});
+          return sendJson(res,202,{ok:true,run});
+        }
         if(action==='details'){
           if(input.confirm!=='SAVE SILVIA LISTING')
             return sendJson(res,400,{ok:false,error:'Explicit save confirmation is required.'});
@@ -6303,13 +6604,12 @@ const server = http.createServer(async (req, res) => {
       const activated=await activateConverterArtworkRevision({
        shopId,listingId,artworkId,revision:String(body.revision)
       });
-      const latestMap=await loadListingConverterMap();
-      const entry=latestMap.listings?.[String(listingId)];
-      if(entry&&!activated.alreadyActive){
+      if(!activated.alreadyActive)await updateListingConverterMap(latestMap=>{
+       const entry=latestMap.listings?.[String(listingId)];
+       if(!entry)return false;
        entry.artworkReplacedAt=new Date().toISOString();
        entry.artworkReplacementCount=Number(entry.artworkReplacementCount||0)+1;
-       await saveListingConverterMap(latestMap);
-      }
+      });
       // The replaced master gets a new original.
       if(!activated.alreadyActive)queueOriginal(artworkId);
       return sendJson(res,200,{ok:true,...activated});
@@ -6346,8 +6646,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      const listings = await allShopListingsForPriceSync(session);
-      const listing = listings.find(item => Number(item.listing_id) === listingId);
+      const listing = await activeOrDraftShopListing(session, listingId);
       if (!listing) {
         return sendJson(res, 404, { ok: false, error: 'That Etsy listing was not found in the Silvia shop.' });
       }
@@ -6407,16 +6706,16 @@ const server = http.createServer(async (req, res) => {
       manifest.sourceSystem = 'gelato-listing-converter';
       await saveArtworkManifest(manifest);
 
-      converterMap.listings ||= {};
-      converterMap.listings[String(listingId)] = {
-        listingId,
-        title: String(listing.title || ''),
-        artworkId: reservation.artworkId,
-        status: 'reserved',
-        orientation: manifest.orientation,
-        reservedAt: new Date().toISOString()
-      };
-      await saveListingConverterMap(converterMap);
+      await updateListingConverterMap(map=>{
+        map.listings[String(listingId)] = {
+          listingId,
+          title: String(listing.title || ''),
+          artworkId: reservation.artworkId,
+          status: 'reserved',
+          orientation: manifest.orientation,
+          reservedAt: new Date().toISOString()
+        };
+      });
 
       return sendJson(res, 201, {
         ok: true,
@@ -6949,13 +7248,21 @@ const server = http.createServer(async (req, res) => {
         userId,
         shopId: shop.shop_id,
         shopName: shop.shop_name,
-        scopes: scope
+        scopes: scope,
+        tokenRenewal: etsyTokens.status()
       });
     } catch (error) {
+      const message=String(error?.message||error);
+      // Why: not set up in Render, the saved authorization no longer accepted by
+      // Etsy (expired or revoked: reconnect), or Etsy not reachable just now.
+      const reason=/must be configured in Render/.test(message)?'not_configured':
+        /token refresh failed \((400|401|403)\)|invalid_grant|invalid_token/i.test(message)?'expired':'unavailable';
       return sendJson(res, 500, {
         ok: false,
         connected: false,
-        error: error?.message || String(error)
+        reason,
+        autoSave: etsyTokens.canSave(),
+        error: message
       });
     }
   }
@@ -7022,13 +7329,20 @@ const server = http.createServer(async (req, res) => {
       });
 
       if (token.refresh_token) {
-        // The Render environment remains the source of truth for persistence.
-        // Surface the token once so the administrator can store it there, and
-        // show the granted scopes so permission changes can be verified before
-        // the token is saved.
+        // Show the granted scopes so permission changes can be verified.
         const grantedScopes = String(token.scope || '').trim();
         const hasShopsWrite = new Set(grantedScopes.split(/\s+/).filter(Boolean)).has('shops_w');
-        return sendHtml(res, 200, `<!doctype html><html><body style="font-family:system-ui;padding:32px;max-width:900px"><h1>Etsy connected</h1><p><strong>Granted scopes:</strong> <code>${escapeHtml(grantedScopes || 'not returned')}</code></p>${hasShopsWrite ? '<p style="color:#2f6b3f"><strong>shops_w granted.</strong> This token can create the Silvia shipping profile.</p>' : '<p style="color:#9a4a3a"><strong>shops_w was NOT granted.</strong> Do not save this token yet; revoke the Etsy app authorization and reconnect.</p>'}<p>Save this refresh token in Render as <code>ETSY_REFRESH_TOKEN</code>:</p><textarea style="width:100%;height:120px">${escapeHtml(token.refresh_token)}</textarea><p><a href="/">Return to dashboard</a></p></body></html>`);
+        const scopeNote = `<p><strong>Granted scopes:</strong> <code>${escapeHtml(grantedScopes || 'not returned')}</code></p>${hasShopsWrite ? '<p style="color:#2f6b3f"><strong>shops_w granted.</strong> This token can create the Silvia shipping profile.</p>' : '<p style="color:#9a4a3a"><strong>shops_w was NOT granted.</strong> Do not save this token yet; revoke the Etsy app authorization and reconnect.</p>'}`;
+        // With RENDER_API_KEY in Render, the token is used at once and saved
+        // in Render by the app: nothing to copy.
+        if (hasShopsWrite && etsyTokens.canSave()) {
+          const saved = await etsyTokens.update(token.refresh_token, { force: true });
+          etsySessionCache = null;
+          if (saved)
+            return sendHtml(res, 200, `<!doctype html><html><body style="font-family:system-ui;padding:32px;max-width:900px"><h1>Etsy connected</h1>${scopeNote}<p style="color:#2f6b3f"><strong>Saved in Render automatically.</strong> The app uses the new connection now and keeps it renewed by itself.</p><p><a href="/">Return to dashboard</a></p></body></html>`);
+        }
+        const autoError = etsyTokens.status().lastError;
+        return sendHtml(res, 200, `<!doctype html><html><body style="font-family:system-ui;padding:32px;max-width:900px"><h1>Etsy connected</h1>${scopeNote}${autoError ? `<p style="color:#9a4a3a">${escapeHtml(autoError)}</p>` : ''}<p>Save this refresh token in Render as <code>ETSY_REFRESH_TOKEN</code>${etsyTokens.canSave() ? '' : ' (with RENDER_API_KEY in Render, the app saves it, and keeps it renewed, by itself)'}:</p><textarea style="width:100%;height:120px">${escapeHtml(token.refresh_token)}</textarea><p><a href="/">Return to dashboard</a></p></body></html>`);
       }
 
       return sendHtml(res, 200, '<h1>Etsy connected.</h1><p><a href="/">Return to dashboard</a></p>');
@@ -7301,7 +7615,7 @@ server.listen(port, '0.0.0.0', () => {
     const track=async()=>{
       try{
         const {results}=await syncArteloTracking(await getEtsySession());
-        for(const r of results)console.log('[artelo tracking] '+r.receiptId+': '+r.outcome+(r.trackingNumber?' '+r.carrier+' '+r.trackingNumber:'')+(r.reason?' · '+r.reason:'')+(r.artelo?' · Artelo '+r.artelo:'')+(r.printshrimp?' · PrintShrimp '+r.printshrimp:''));
+        for(const r of results)console.log('[artelo tracking] '+r.receiptId+': '+r.outcome+(r.trackingNumber?' '+r.carrier+' '+r.trackingNumber:'')+(r.reason?' · '+r.reason:'')+(r.artelo?' · Artelo '+r.artelo:'')+(r.printshrimp?' · PrintShrimp '+r.printshrimp:'')+(r.lumaprints?' · Lumaprints status '+r.lumaprints:''));
       }catch(error){console.error('[artelo tracking] run failed: '+String(error.message||error));}
     };
     setTimeout(()=>{void track();},3*60*1000).unref();

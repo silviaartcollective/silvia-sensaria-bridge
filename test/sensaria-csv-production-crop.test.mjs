@@ -139,7 +139,7 @@ test('the CSV job requires the exact crop the supplier recommendation verified',
   const server = readFileSync(new URL('../src/server.mjs', import.meta.url), 'utf8');
   const fulfillment = readFileSync(new URL('../src/fulfillment.mjs', import.meta.url), 'utf8');
   assert.match(server, /useProductionCrop:true/);
-  assert.match(server, /exported\.sources\[0\]\?\.cropKey!==plan\.assetKey/);
+  assert.match(server, /source\.cropKey!==item\.assetKey/);
   assert.match(server, />17500/);
   assert.doesNotMatch(fulfillment, /ensureProductionAsset/);
 });

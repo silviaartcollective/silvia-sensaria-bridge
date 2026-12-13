@@ -58,7 +58,7 @@ function show(){
   if(item.mockups&&item.status==='working'&&item.mockups.total){
    const bar=make('div','mini'),fill=make('div');fill.style.width=Math.round(100*item.mockups.done/item.mockups.total)+'%';bar.append(fill);text.append(bar);
   }
-  if(item.error)text.append(make('div','muted',item.error));
+  if(item.error)text.append(make('div','muted bt-error',(item.failedStage?'Failed at: '+item.failedStage+' · ':'')+item.error));
   const side=make('div','side');
   side.append(make('span','badge '+(item.status==='published'?'done':item.status==='ready'?'done':item.status),
    item.status==='working'?item.step:badge[item.status]||item.status));

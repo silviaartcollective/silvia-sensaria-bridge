@@ -6,7 +6,7 @@ import { parseDimensions, sameSize, wallArtFamily, finishFamily, shapeOf, toUsd,
 import { referenceAddress } from '../src/quote-destinations.mjs';
 import { testPrintfulConnection, createPrintfulDraftOrder, printfulShipments, getPrintfulShippingRates } from '../src/printful.mjs';
 import { scanPrintfulComparisonRows, clearPrintfulCaches, __test as printfulTest } from '../src/printful-comparison.mjs';
-import { testLumaprintsConnection, submitLumaprintsOrder, lumaprintsShipments, getLumaprintsShippingPrice } from '../src/lumaprints.mjs';
+import { testLumaprintsConnection, submitLumaprintsOrder, lumaprintsShipments, getLumaprintsOrderTracking, getLumaprintsShippingPrice, lumaprintsOrderItem, getLumaprintsProductPrice } from '../src/lumaprints.mjs';
 import { scanLumaprintsComparisonRows, clearLumaprintsCaches, lumaprintsShippingMethods, fitsLimits, flattenOptions } from '../src/lumaprints-comparison.mjs';
 import { testGootenConnection, submitGootenOrder, gootenShipments, listGootenProducts } from '../src/gooten.mjs';
 import { scanGootenComparisonRows, clearGootenCaches, pickGootenOption, gootenVariantFacts } from '../src/gooten-comparison.mjs';
@@ -217,7 +217,8 @@ const lumaCatalog = {
   listLumaprintsSubcategories: async id => ({
     101: [{ subcategoryId: 101001, name: '0.75in Stretched Canvas', minWidth: 8, maxWidth: 40, minHeight: 8, maxHeight: 60 },
       { subcategoryId: 101002, name: '1.25in Stretched Canvas', minWidth: 8, maxWidth: 40, minHeight: 8, maxHeight: 60 }],
-    102: [{ subcategoryId: 102001, name: '0.75in Framed Canvas', minWidth: 8, maxWidth: 40, minHeight: 8, maxHeight: 50 }],
+    102: [{ subcategoryId: 102001, name: '0.75in Framed Canvas', minWidth: 8, maxWidth: 40, minHeight: 8, maxHeight: 50 },
+      { subcategoryId: 102002, name: '1.25in Framed Canvas', minWidth: 8, maxWidth: 40, minHeight: 8, maxHeight: 50 }],
     103: [{ subcategoryId: 103001, name: 'Archival Matte Fine Art Paper', minWidth: 4, maxWidth: 44, minHeight: 4, maxHeight: 96 }],
     104: [{ subcategoryId: 104001, name: 'Metal Print', minWidth: 4, maxWidth: 40, minHeight: 4, maxHeight: 40 }] })[id],
   listLumaprintsOptions: async id => (String(id).startsWith('102') ? [
@@ -233,8 +234,14 @@ test('Lumaprints: Basic-auth connection test against the stores endpoint', withE
   assert.equal(seen.url, 'https://us.api-sandbox.lumaprints.com/api/v1/stores');
   assert.equal(seen.init.headers.Authorization, 'Basic ' + Buffer.from(`${SECRETS.LUMAPRINTS_API_KEY}:${SECRETS.LUMAPRINTS_API_SECRET}`).toString('base64'));
   assert.deepEqual([ok.storeCount, ok.sandbox], [1, true]);
+  // Each store's name and ID, to copy into LUMAPRINTS_STORE_ID.
+  assert.deepEqual(ok.stores, [{ id: '9', name: 'Silvia' }]);
   const bad = await testLumaprintsConnection({ fetchImpl: async () => json(403, { message: 'Forbidden' }) }).catch(e => e);
   assert.equal(bad.kind, 'invalid-credentials');
+  // A rejected key says where it went and how long the values were, never the values.
+  assert.match(bad.message, /Sent to us\.api-sandbox\.lumaprints\.com\/api\/v1 \(sandbox/);
+  assert.match(bad.message, new RegExp('with a ' + SECRETS.LUMAPRINTS_API_KEY.length + '-character key and a ' + SECRETS.LUMAPRINTS_API_SECRET.length + '-character secret'));
+  assert.ok(!bad.message.includes(SECRETS.LUMAPRINTS_API_KEY) && !bad.message.includes(SECRETS.LUMAPRINTS_API_SECRET));
   const gone = await getLumaprintsShippingPrice({ recipient: { country: 'KP' }, subcategoryId: 101001, width: 12, height: 16,
     fetchImpl: async () => json(406, { message: 'No shipping method available' }) }).catch(e => e);
   assert.equal(statusForError(gone), 'destination-unsupported');
@@ -244,7 +251,7 @@ test('Lumaprints: any size within limits is priced exactly; framed canvas needs 
   clearLumaprintsCaches();
   const priced = [];
   const deps = { ...lumaCatalog,
-    getLumaprintsProductPrice: async args => { priced.push(args); return { price: args.subcategoryId === 101002 ? 61.2 : args.subcategoryId === 102001 ? 132.4 : 48.9, options: [{ name: 'Image Wrap', price: 0 }] }; },
+    getLumaprintsProductPrice: async args => { priced.push(args); return { price: args.subcategoryId === 101002 ? 61.2 : args.subcategoryId === 102002 ? 132.4 : args.subcategoryId === 102001 ? 99 : 48.9, options: [{ name: 'Image Wrap', price: 0 }] }; },
     getLumaprintsShippingPrice: async () => [{ shippingMethod: 'Freight', cost: 9.0, status: 'Freight' }, { shippingMethod: 'UPS Ground', cost: 18.35, status: 'Success' }, { shippingMethod: 'FedEx 2Day', cost: 32.15, status: 'Success' }] };
   const rows = [{ productCode: 'FC', size: '30x40', finish: 'Black' }, { productCode: 'FC', size: '30x40', finish: 'Brown' },
     { productCode: 'C', size: '20x60', finish: '—' }, { productCode: 'C', size: '24x24', finish: '—' }, { productCode: 'C', size: '50x70', finish: '—' }];
@@ -257,8 +264,11 @@ test('Lumaprints: any size within limits is priced exactly; framed canvas needs 
   assert.equal(records.get('FC|30x40|brown').status, 'finish-no-match', 'no walnut/brown frame option');
   const pano = records.get('C|20x60|none');
   assert.equal(pano.status, 'available');
-  assert.equal(pano.meta.canvasThicknessInches, 0.75, 'the cheaper of 0.75" and 1.25" canvas, its depth shown');
-  assert.equal(pano.meta.alternatives[0].productName, '1.25in Stretched Canvas');
+  // The shop's 1.25" canvas, not the cheaper 0.75" one (never priced).
+  assert.equal(pano.meta.canvasThicknessInches, 1.25);
+  assert.equal(pano.productCost, 61.2);
+  assert.ok(!priced.some(p => p.subcategoryId === 101001 || p.subcategoryId === 102001), 'the 0.75" products are not quoted');
+  assert.equal(fc.meta.subcategoryId, 102002);
   assert.equal(records.get('C|24x24|none').meta.shape, 'square');
   assert.equal(records.get('C|50x70|none').status, 'unsupported-size');
   assert.ok(priced.every(p => p.width <= p.height));
@@ -277,8 +287,32 @@ test('Lumaprints: orders refused while disabled, checked for an existing externa
   assert.deepEqual([dup.duplicate, methods], [true, ['GET']]);
   const hooked = await submitLumaprintsOrder({ externalId: 'etsy-6', alreadySubmitted: async () => true, recipient: {}, items: [{}], fetchImpl: async () => { throw new Error('no request expected'); } });
   assert.equal(hooked.duplicate, true);
+  // A new order carries the store, shipping method and the production time Lumaprints requires.
+  let posted;
+  await submitLumaprintsOrder({ externalId: 'etsy-7', recipient: { country: 'US' }, items: [{}],
+    fetchImpl: async (url, init) => { if (init.method === 'POST') { posted = JSON.parse(init.body); return json(200, { orderNumber: 'LP-9' }); } return json(200, []); } });
+  assert.deepEqual([posted.storeId, posted.shippingMethod, posted.productionTime], [9, 'default', 'regular']);
+  process.env.LUMAPRINTS_PRODUCTION_TIME = 'nextday';
+  await submitLumaprintsOrder({ externalId: 'etsy-8', recipient: {}, items: [{}],
+    fetchImpl: async (url, init) => { if (init.method === 'POST') { posted = JSON.parse(init.body); return json(200, { orderNumber: 'LP-10' }); } return json(200, []); } });
+  assert.equal(posted.productionTime, 'nextday');
+  delete process.env.LUMAPRINTS_PRODUCTION_TIME;
   const parsed = lumaprintsShipments({ order: { orderStatus: 'Shipped' }, shipments: [{ id: 3, trackingNumber: '1Z999', carrier: 'UPS', trackingUrl: 'https://ups/1Z999' }, { id: 4, trackingNumber: '' }] });
   assert.deepEqual([parsed.status, parsed.shipments.length, parsed.shipments[0].carrier], ['shipped', 1, 'UPS']);
+  // Wrapped, nested or on the order itself, under the other usual names.
+  const wrapped = lumaprintsShipments({ order: { data: { orderStatus: 'Shipped', recipient: { trackingNumber: 'not-this' } } },
+    shipments: [{ data: [{ shipmentId: 9, tracking_number: '9400111', carrier_name: 'USPS', tracking_url: 'https://usps/9400111' }] }, { shipments: [{ trackingNumbers: ['1ZAAA', '1ZBBB'], carrier: 'UPS' }] }] });
+  assert.deepEqual(wrapped.shipments.map(s => [s.trackingNumber, s.carrier]), [['9400111', 'USPS'], ['1ZAAA', 'UPS'], ['1ZBBB', 'UPS']]);
+  assert.deepEqual(lumaprintsShipments({ order: { orderStatus: 'Shipped', trackingNumber: '7777', carrier: 'FedEx' }, shipments: [] }).shipments.map(s => s.trackingNumber), ['7777']);
+  // The documented GET /shipments/{orderNumber} is asked, then /orders/{orderNumber}/shipments; not found is none.
+  process.env.LUMAPRINTS_API_KEY ||= 'k'; process.env.LUMAPRINTS_API_SECRET ||= 's';
+  const asked = [];
+  const tracked = await getLumaprintsOrderTracking('10002219680', { fetchImpl: async url => { asked.push(new URL(url).pathname);
+    if (/\/shipments\/10002219680$/.test(url)) return json(200, [{ trackingNumber: '1Z1', carrier: 'UPS' }]);
+    if (/\/orders\/10002219680\/shipments$/.test(url)) return json(404, { message: 'Not found' });
+    return json(200, { orderNumber: '10002219680', orderStatus: 'Shipped' }); } });
+  assert.ok(asked.some(p => p.endsWith('/shipments/10002219680')));
+  assert.deepEqual(lumaprintsShipments(tracked).shipments.map(s => s.trackingNumber), ['1Z1']);
 }));
 
 // ---------- Gooten ----------
@@ -391,4 +425,66 @@ test('Printful: a variant missing from its product price list is priced from its
   assert.deepEqual(variantPrice({ currency: 'usd', variant: { id: 48495, techniques: [{ technique_key: 'digital', price: '17.25' }] } }, 48495),
     { technique: 'digital', price: 17.25, currency: 'USD' });
   assert.equal(variantPrice({ currency: 'USD', variants: [{ id: 1, techniques: [] }] }, 48495), null);
+});
+
+test('Lumaprints: options go as a plain list of IDs in shipping quotes and orders, as its API documents', withEnv({ LUMAPRINTS_API_KEY: 'k', LUMAPRINTS_API_SECRET: 's', LUMAPRINTS_SANDBOX: 'true', LUMAPRINTS_API_URL: null }, async () => {
+  let body;
+  await getLumaprintsShippingPrice({ recipient: { country: 'US' }, subcategoryId: 101001, width: 12, height: 16, optionIds: [11, '51'],
+    fetchImpl: async (url, init) => { body = JSON.parse(init.body); return json(200, { shippingMethods: [] }); } });
+  assert.deepEqual(body.orderItems[0].orderItemOptions, [11, 51]);
+  assert.deepEqual(lumaprintsOrderItem({ subcategoryId: 1, width: 8, height: 10, optionIds: ['23'], fileUrl: 'https://x/a.jpg' }).orderItemOptions, [23]);
+  // A refused request says which field was wrong.
+  const bad = await getLumaprintsShippingPrice({ recipient: { country: 'US' }, subcategoryId: 1, width: 8, height: 10,
+    fetchImpl: async () => json(400, { title: 'One or more validation errors occurred.', errors: { 'recipient.zipCode': ['The zipCode field is required.'] } }) }).catch(e => e);
+  assert.match(bad.message, /recipient\.zipCode: The zipCode field is required\./);
+}));
+
+test('Lumaprints: product price uses its documented body, and a refused single item is asked again as a list', withEnv({ LUMAPRINTS_API_KEY: 'k', LUMAPRINTS_API_SECRET: 's', LUMAPRINTS_SANDBOX: 'true', LUMAPRINTS_API_URL: null }, async () => {
+  const bodies = [];
+  const single = await getLumaprintsProductPrice({ subcategoryId: 101001, width: 30, height: 40, optionIds: [1, '2'],
+    fetchImpl: async (url, init) => { bodies.push(JSON.parse(init.body)); return json(200, { price: 81.5 }); } });
+  assert.deepEqual(bodies[0], { subcategoryId: 101001, size: { width: 30, height: 40 }, options: [1, 2] });
+  assert.equal(single.price, 81.5);
+  bodies.length = 0;
+  const listed = await getLumaprintsProductPrice({ subcategoryId: 101001, width: 30, height: 40,
+    fetchImpl: async (url, init) => { const body = JSON.parse(init.body); bodies.push(body);
+      return Array.isArray(body) ? json(200, [{ status: 200, price: 79 }]) : json(400, { message: 'Bad Request' }); } });
+  assert.equal(bodies.length, 2);
+  assert.ok(Array.isArray(bodies[1]) && bodies[1][0].size.width === 30);
+  assert.equal(listed.price, 79);
+  // An item refused inside the list says why.
+  const refused = await getLumaprintsProductPrice({ subcategoryId: 104, width: 8, height: 10,
+    fetchImpl: async (url, init) => Array.isArray(JSON.parse(init.body)) ? json(200, [{ status: 400, message: 'A frame style option is required.' }]) : json(400, {}) }).catch(e => e);
+  assert.match(refused.message, /could not price this product: A frame style option is required/);
+}));
+
+test('a gold frame is matched to a supplier\'s gold frame option', async () => {
+  const { chooseOptions } = await import('../src/lumaprints-comparison.mjs');
+  assert.equal(finishFamily('Gold'), 'gold');
+  assert.equal(finishFamily('Gold Floating Frame'), 'gold');
+  const options = [{ id: 1, name: 'Image Wrap', group: 'Canvas Border' }, { id: 21, name: 'Black Frame', group: 'Frame Color' }, { id: 24, name: 'Gold Frame', group: 'Frame Color' }];
+  const picked = chooseOptions('FC', options, finishFamily('Gold'));
+  assert.equal(picked.frame.id, 24);
+  assert.deepEqual(picked.chosen.map(o => o.id), [1, 24]);
+  // Lumaprints may list the frame by colour, under another group name.
+  const { flattenOptions } = await import('../src/lumaprints-comparison.mjs');
+  const byColour = flattenOptions([{ optionGroupName: 'Canvas Border', options: [{ optionId: 1, optionName: 'Image Wrap' }] },
+    { optionGroupName: 'Moulding Color', options: [{ optionId: 31, optionName: 'Black with Gold' }, { optionId: 30, optionName: 'Black' }, { optionId: 32, optionName: 'White' }] },
+    { optionGroupName: 'Hanging Hardware', options: [{ optionId: 40, optionName: 'Black Backboard with Wire' }] }]);
+  const black = chooseOptions('FC', byColour, 'black');
+  assert.equal(black.frame.id, 30, 'plain Black, not Black with Gold or the black backboard');
+  assert.deepEqual(black.chosen.map(o => o.id), [1, 30]);
+  // No group name at all: the colour names still find it; the wire never does.
+  const bare = chooseOptions('FC', [{ id: 1, name: 'Image Wrap', group: '' }, { id: 40, name: 'Black Wire Hanger', group: '' }, { id: 50, name: 'Black', group: '' }], 'black');
+  assert.equal(bare.frame.id, 50);
+  // Other field names Lumaprints may use: optionValues under each option type.
+  const { optionsShape } = await import('../src/lumaprints-comparison.mjs');
+  const other = flattenOptions([{ optionTypeName: 'Frame', optionValues: [{ optionValueId: 77, optionValueName: 'Black Floating', prices: [{ size: '30x40' }] }] },
+    { optionTypeName: 'Hanging', optionValues: [{ optionValueId: 80, optionValueName: 'Sawtooth' }] }]);
+  assert.deepEqual(other.map(o => [o.id, o.name, o.group]), [[77, 'Black Floating', 'Frame'], [80, 'Sawtooth', 'Hanging']]);
+  assert.equal(chooseOptions('FC', other, 'black').frame.id, 77);
+  // Nothing readable: the message says what the answer looked like.
+  assert.equal(flattenOptions([{ foo: 'x' }]).length, 0);
+  assert.equal(optionsShape([{ foo: 'x', bars: [{ a: 1 }] }]), '1 entries like {foo, bars[1]}, each inner entry like {a}');
+  assert.equal(optionsShape([]), 'an empty list');
 });

@@ -18,7 +18,13 @@ test('fail-closed paid, shop, shipped and quantity checks',()=>{
  assert.equal(eligibleRegularReceipt(order(receipt),123).item.artworkId,'SAC0012');
  assert.throws(()=>eligibleRegularReceipt(order({...receipt,was_paid:false}),123),/paid/);
  assert.throws(()=>eligibleRegularReceipt(order({...receipt,is_shipped:true}),123),/shipped/);
- assert.throws(()=>eligibleRegularReceipt(order({...receipt,transactions:[{quantity:2,sku}]}),123),/One purchased item/);
+ // Several items, or several of one, are one combined order.
+ const two=eligibleRegularReceipt(order({...receipt,transactions:[{quantity:2,sku}]}),123);
+ assert.equal(two.items.length,1);assert.equal(two.items[0].quantity,2);assert.equal(two.quantity,2);
+ assert.throws(()=>eligibleRegularReceipt(order({...receipt,transactions:[{quantity:0,sku}]}),123),/quantity of 1 to 10/);
+ assert.throws(()=>eligibleRegularReceipt(order({...receipt,transactions:[{quantity:11,sku}]}),123),/quantity of 1 to 10/);
+ assert.throws(()=>eligibleRegularReceipt(order({...receipt,transactions:Array.from({length:11},()=>({quantity:1,sku}))}),123),/More than 10/);
+ assert.throws(()=>eligibleRegularReceipt(order({...receipt,transactions:[]}),123),/no purchased items/);
  assert.throws(()=>eligibleRegularReceipt(order({...receipt,shop_id:987}),123),/another Etsy shop/);
  const used=order(receipt);used.review={supplierOrderId:'SUP-100'};
  assert.throws(()=>eligibleRegularReceipt(used,123),/already recorded/);
@@ -53,5 +59,8 @@ test('street and city are required and address updates invalidate the plan',()=>
  assert.notEqual(shippingAddressDigest(receipt),shippingAddressDigest({...receipt,zip:'V2B 9Z9'}));
  assert.throws(()=>shippingAddressDigest({...receipt,first_line:''}),/address is incomplete/);
  const approved={staged:{receipt,source:'manual-etsy-import'},review:{status:'approved_for_manual_order'}};
- assert.throws(()=>eligibleRegularReceipt(approved,123),/already been placed or fulfilled/);
+ // Approved only: refused, but it says it is not placed yet and how to send it.
+ assert.throws(()=>eligibleRegularReceipt(approved,123),/approved but not placed yet: send it to the supplier from "Order status"/);
+ const submitted={...approved,review:{status:'approved_for_manual_order',approval:{supplierOrderSubmitted:true}}};
+ assert.throws(()=>eligibleRegularReceipt(submitted,123),/already been placed or fulfilled/);
 });

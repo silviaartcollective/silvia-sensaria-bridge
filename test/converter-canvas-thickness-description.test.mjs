@@ -12,7 +12,7 @@ test('Gelato conversion uses existing 1.25-inch canvas correction for the full o
  assert.ok(convert.includes('await ensureConverterListingSeo(session,listingId,expectedDescription,originalShopSectionId);'));
  assert.ok(convert.includes('originalShopSectionId'));
  assert.ok(convert.includes('originalDescription,originalShopSectionId'));
- assert.ok(convert.includes('await saveListingConverterMap(snapshotMap)'));
+ assert.ok(convert.includes('await updateListingConverterMap(snapshotMap=>'));
  assert.ok(source.includes('if(!report.descriptionPreserved)correction.description=expectedDescription'));
  assert.ok(convert.includes('shop_section_id:originalShopSectionId'));
  assert.ok(convert.includes('ensureConverterListingSeo'))

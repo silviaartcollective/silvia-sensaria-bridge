@@ -65,11 +65,27 @@ function printShrimpPreviewText(p){
   ...((p.switches||[]).length?['Not authorized yet:',...p.switches.map(b=>' • '+b)]:['Authorized for this one order.'])
  ].join('\n');
 }
-const SUPPLIER_LABELS={artelo:'Artelo',printshrimp:'PrintShrimp'};
-const SUPPLIER_SWITCHES={artelo:'ARTELO_FULFILLMENT_ENABLED',printshrimp:'PRINTSHRIMP_FULFILLMENT_ENABLED'};
+function lumaprintsPreviewText(p){
+ const r=p.recipient||{},c=p.expectedCost||{};
+ return [
+  ...(p.items||[]).map((i,n)=>line('Item '+(n+1),(i.quantity>1?i.quantity+' × ':'')+i.artworkId+' '+i.size+' · '+(i.product||'no Lumaprints product')+
+   (i.options?.length?' ('+i.options.join(', ')+')':'')+(i.printedAs?' · printed '+i.printedAs:'')+(i.totalUsd!=null?' · '+money(i.totalUsd):'')+
+   (i.artwork?'\n    artwork '+i.artwork.key+' ('+i.artwork.width+'×'+i.artwork.height+')':''))),
+  line('Lumaprints order reference',p.reference),
+  line('Ship to',[[r.firstName,r.lastName].filter(Boolean).join(' '),r.addressLine1,r.addressLine2,r.city,r.state,r.zipCode,r.country].filter(Boolean).join(', ')),
+  line('Lumaprints price',money(c.lumaprintsQuoteUsd)+(c.approvedQuoteUsd!=null?' (approved '+money(c.approvedQuoteUsd)+')':'')+' · product + shipping as quoted live'),
+  line('Submission record',p.submission?p.submission.provider+' · '+p.submission.state:'none'),
+  ...((p.blockers||[]).length?['Blocked:',...p.blockers.map(b=>' • '+b)]:['No blockers.']),
+  ...((p.switches||[]).length?['Not authorized yet:',...p.switches.map(b=>' • '+b)]:['Authorized for this one order.'])
+ ].join('\n');
+}
+const SUPPLIER_LABELS={artelo:'Artelo',printshrimp:'PrintShrimp',lumaprints:'Lumaprints'};
+const SUPPLIER_SWITCHES={artelo:'ARTELO_FULFILLMENT_ENABLED',printshrimp:'PRINTSHRIMP_FULFILLMENT_ENABLED',lumaprints:'LUMAPRINTS_FULFILLMENT_ENABLED'};
 // mount(root, { receipt: () => '<receipt id>', report: (message, isError) => {} });
 // the handle's showArtelo(false) leaves only Diagnose, for orders another
 // supplier fulfills.
+const MOVE_SUPPLIERS=[['lumaprints','Lumaprints'],['sensaria','Sensaria'],['printshrimp','PrintShrimp'],['artelo','Artelo'],['prodigi','Prodigi'],
+ ['gelato','Gelato'],['printify','Printify'],['printful','Printful'],['gooten','Gooten']];
 function mount(root,{receipt,report:pageReport}){
  if(!root)return null;
  root.innerHTML='<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">'+
@@ -77,13 +93,22 @@ function mount(root,{receipt,report:pageReport}){
   '<button type="button" data-so="preview" data-artelo>Preview Artelo order</button>'+
   '<button type="button" data-so="verify" data-artelo>Check Artelo status</button>'+
   '<button type="button" data-so="ps-preview">Preview PrintShrimp order</button>'+
-  '<button type="button" data-so="ps-verify">Check PrintShrimp status</button></div>'+
+  '<button type="button" data-so="ps-verify">Check PrintShrimp status</button>'+
+  '<button type="button" data-so="lm-preview">Preview Lumaprints order</button>'+
+  '<button type="button" data-so="lm-verify">Check Lumaprints status</button></div>'+
   '<div data-so="status" role="status" aria-live="polite" style="font-size:13px;margin:4px 0"></div>'+
   '<pre data-so="out" hidden style="white-space:pre-wrap;background:#f6f5f0;padding:12px;border-radius:8px;font-size:13px;margin:8px 0"></pre>'+
   '<div data-so="submit-box" hidden><p data-so="submit-note" style="color:#835d2c;background:#f6edda;padding:10px 12px;border-radius:8px;font-size:13px"></p>'+
   '<label style="display:block;padding:6px 0;font-size:13px"><input type="checkbox" data-so="dashboard"> <span data-so="dashboard-label"></span></label>'+
   '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input data-so="confirm" type="text" autocomplete="off" aria-label="Confirmation" style="padding:9px;border:1px solid #ccc;border-radius:8px;min-width:280px">'+
-  '<button type="button" data-so="submit" style="background:#303a30;color:#fff;border-color:#303a30">Submit this order to Artelo</button></div></div>';
+  '<button type="button" data-so="submit" style="background:#303a30;color:#fff;border-color:#303a30">Submit this order to Artelo</button></div></div>'+
+  // Moving the order to another supplier (assigned elsewhere, or cancelled there).
+  '<details data-so="move-box" style="margin-top:10px;font-size:13px"><summary style="cursor:pointer;font-weight:600">Move this order to another supplier</summary>'+
+  '<p data-so="move-note" style="margin:8px 0;color:#555">For an order assigned to one supplier (e.g. its Sensaria CSV was downloaded) that is going to another, or that the supplier cancelled. Cancel it with the first supplier before you order it anywhere else.</p>'+
+  '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select data-so="move-to" aria-label="New supplier" style="padding:9px;border:1px solid #ccc;border-radius:8px">'+
+  '<option value="">Choose the new supplier…</option>'+MOVE_SUPPLIERS.map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join('')+'</select>'+
+  '<input data-so="move-confirm" type="text" autocomplete="off" aria-label="Move confirmation" style="padding:9px;border:1px solid #ccc;border-radius:8px;min-width:280px">'+
+  '<button type="button" data-so="move">Move order</button></div></details>';
  const el=name=>root.querySelector('[data-so="'+name+'"]');
  // The supplier the submit step sends to: the last one previewed.
  let supplier='artelo';
@@ -127,6 +152,19 @@ function mount(root,{receipt,report:pageReport}){
   el('confirm').placeholder='Type '+p.confirmation;
   report(p.ready?'Ready to submit this one order to PrintShrimp.':'Not ready to submit; see the list. Nothing was sent.',!p.ready&&p.blockers.length>0);
  }));
+ el('lm-preview').addEventListener('click',run(async id=>{
+  useSupplier('lumaprints');
+  report('Checking the order and asking Lumaprints for its product and price (no order is created)…');
+  const d=await api(path(id,'lumaprints-preview')),p=d.preview;
+  out(lumaprintsPreviewText(p));
+  el('submit-box').hidden=Boolean(p.blockers.length);
+  el('confirm').placeholder='Type '+p.confirmation;
+  report(p.ready?'Ready to submit this one order to Lumaprints.':'Not ready to submit; see the list. Nothing was sent.',!p.ready&&p.blockers.length>0);
+ }));
+ el('lm-verify').addEventListener('click',run(async id=>{
+  const d=await api(path(id,'lumaprints-verify'),{});
+  report(d.found?'Lumaprints has '+d.reference+' (order '+d.orderId+')'+(d.status?': '+d.status:'')+'.':(d.note||'Lumaprints has no order for this receipt.'));
+ }));
  el('ps-verify').addEventListener('click',run(async id=>{
   const d=await api(path(id,'printshrimp-verify'),{});
   report(d.found?'PrintShrimp has '+d.reference+' (order '+d.orderId+'): '+(d.status||'?')+' · '+(d.paid?'paid':'not paid yet: pay it in the PrintShrimp dashboard, or turn on Auto-pay')+
@@ -146,11 +184,35 @@ function mount(root,{receipt,report:pageReport}){
    (supplier==='printshrimp'?' It waits in the PrintShrimp dashboard as Pending until it is paid (checkout there, or Auto-pay from wallet in its Settings).':''));
   el('submit-box').hidden=true;
  }));
- const reset=()=>{el('status').textContent='';el('out').hidden=true;el('out').textContent='';el('submit-box').hidden=true;el('dashboard').checked=false;el('confirm').value='';};
+// The confirmation the move needs depends on the order's record: assigned
+ // (or none) is reassigned; one the supplier received must be cancelled there first.
+ let moveRecord;
+ const movePhrase=(id,to)=>moveRecord&&['submitted','accepted'].includes(moveRecord.state)
+  ?'CANCELLED '+id+' AT '+String(moveRecord.provider).toUpperCase():'REASSIGN '+id+' TO '+String(to).toUpperCase();
+ el('move-to').addEventListener('change',run(async id=>{
+  const to=el('move-to').value;if(!to){el('move-confirm').placeholder='';return;}
+  const d=await api(path(id,'diagnose'));moveRecord=d.diagnosis?.submission||null;
+  if(moveRecord&&['queued','submitting','unknown'].includes(moveRecord.state))
+   throw Error('This order is '+moveRecord.state+' with '+moveRecord.provider+'. Check its status with the supplier first.');
+  if(moveRecord&&moveRecord.state==='fulfilled_elsewhere')throw Error('This order is recorded as fulfilled by '+moveRecord.provider+'.');
+  el('move-confirm').placeholder='Type '+movePhrase(id,to);
+  report(moveRecord?'This order is '+moveRecord.state+' with '+moveRecord.provider+'.'+(['submitted','accepted'].includes(moveRecord.state)?' Cancel it with '+moveRecord.provider+' first, then type the confirmation.':''):'No supplier holds this order yet; it will be assigned to the one chosen.');
+ }));
+ el('move').addEventListener('click',run(async id=>{
+  const to=el('move-to').value;if(!to)throw Error('Choose the new supplier.');
+  if(moveRecord===undefined)moveRecord=(await api(path(id,'diagnose'))).diagnosis?.submission||null;
+  const cancelled=moveRecord&&['submitted','accepted'].includes(moveRecord.state);
+  const body=cancelled?{outcome:'cancelled',confirm:el('move-confirm').value.trim(),moveTo:to}:{outcome:'reassign',provider:to,confirm:el('move-confirm').value.trim()};
+  const d=await api(path(id,'submission-resolve'),body);
+  moveRecord=d.submission;el('move-confirm').value='';
+  report('This order is now assigned to '+d.submission.provider+'. Order it there, then link the supplier order in Order Tracking.');
+ }));
+ const reset=()=>{el('status').textContent='';moveRecord=undefined;if(el('move-to'))el('move-to').value='';if(el('move-confirm')){el('move-confirm').value='';el('move-confirm').placeholder='';}el('out').hidden=true;el('out').textContent='';el('submit-box').hidden=true;el('dashboard').checked=false;el('confirm').value='';};
  const showArtelo=on=>{for(const b of root.querySelectorAll('[data-artelo]'))b.hidden=!on;if(!on)el('submit-box').hidden=true;};
  // Only the approved supplier's buttons (Diagnose always).
- const showSupplier=name=>{showArtelo(name==='artelo');el('ps-preview').hidden=name!=='printshrimp';el('ps-verify').hidden=name!=='printshrimp';};
+ const showSupplier=name=>{showArtelo(name==='artelo');el('ps-preview').hidden=name!=='printshrimp';el('ps-verify').hidden=name!=='printshrimp';
+  el('lm-preview').hidden=name!=='lumaprints';el('lm-verify').hidden=name!=='lumaprints';};
  return {reset,showArtelo,showSupplier};
 }
-window.SupplierOrderPanel={mount,diagnosisText,previewText,printShrimpPreviewText};
+window.SupplierOrderPanel={mount,diagnosisText,previewText,printShrimpPreviewText,lumaprintsPreviewText};
 })();

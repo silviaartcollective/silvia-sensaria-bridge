@@ -18,8 +18,10 @@ const MOVES = Object.freeze({
   prepared: ['queued', 'prepared', 'fulfilled_elsewhere'],
   queued: ['submitting', 'prepared', 'fulfilled_elsewhere'],
   submitting: ['submitted', 'rejected', 'unknown'],
-  submitted: ['accepted', 'submitted'],
-  accepted: ['accepted'],
+  // "rejected" from submitted/accepted only when the operator confirms the
+  // supplier cancelled it (resolveSubmission "cancelled"); it can then be reassigned.
+  submitted: ['accepted', 'submitted', 'rejected'],
+  accepted: ['accepted', 'rejected'],
   rejected: ['prepared', 'fulfilled_elsewhere'],
   unknown: ['submitted', 'accepted', 'prepared', 'unknown'],
   fulfilled_elsewhere: ['fulfilled_elsewhere']

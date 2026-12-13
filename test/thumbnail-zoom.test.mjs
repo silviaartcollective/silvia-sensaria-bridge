@@ -48,3 +48,16 @@ test('only the photo that ends up first is zoomed: the first mockup in the final
   assert.match(server, /if\(rank===1\)object=\{\.\.\.object,body:await zoomForThumbnail\(object\.body\)/);
   assert.match(server, /if\(photo\.zoom\)object=\{\.\.\.object,body:await zoomForThumbnail\(object\.body\)/);
 });
+
+test('maxSide: a large photo comes out at most that size, the same shape; EXIF-turned photos keep their shape', async () => {
+  const big = await sharp({ create: { width: 4000, height: 3000, channels: 3, background: '#88aa99' } }).jpeg().toBuffer();
+  const out = await sharp(await zoomForThumbnail(big, { percent: 15, maxSide: 3000 })).metadata();
+  assert.deepEqual([out.width, out.height], [3000, 2250]);
+  const small = await sharp({ create: { width: 1200, height: 900, channels: 3, background: '#88aa99' } }).jpeg().toBuffer();
+  const same = await sharp(await zoomForThumbnail(small, { percent: 15, maxSide: 3000 })).metadata();
+  assert.deepEqual([same.width, same.height], [1200, 900]);
+  // Stored 900x1200 but shown turned (orientation 6): it comes out 1200x900... as shown.
+  const turned = await sharp({ create: { width: 1200, height: 900, channels: 3, background: '#88aa99' } }).jpeg().withMetadata({ orientation: 6 }).toBuffer();
+  const upright = await sharp(await zoomForThumbnail(turned, { percent: 15 })).metadata();
+  assert.deepEqual([upright.width, upright.height], [900, 1200]);
+});

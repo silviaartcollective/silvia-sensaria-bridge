@@ -44,18 +44,47 @@ export function fitsLimits(limits, size) {
   return fits(size.width, size.height) || fits(size.height, size.width);
 }
 
-// Options flattened to { id, name, group } whether grouped or not.
+// Options flattened to { id, name, group } whether grouped or not. Lumaprints'
+// field names are read defensively: a group is any object holding a list of
+// objects (options, values, items, optionValues…); an option is an object with
+// an ID (optionId, optionValueId, valueId, id…).
+const ID_KEYS = ['optionId', 'optionValueId', 'valueId', 'subcategoryOptionId', 'id'];
+const NAME_KEYS = ['name', 'optionName', 'optionValueName', 'valueName', 'optionValue', 'value', 'label', 'displayName', 'title', 'description'];
+const GROUP_KEYS = ['groupName', 'optionGroupName', 'optionGroup', 'groupLabel', 'optionType', 'optionTypeName', 'type', 'category', 'group', 'name', 'title'];
+const text = (object, keys) => { for (const key of keys) { const value = object?.[key]; if ((typeof value === 'string' && value.trim()) || typeof value === 'number') return String(value).trim(); } return ''; };
 export function flattenOptions(payload) {
   const out = [];
-  const visit = (item, group) => {
-    if (!item || typeof item !== 'object') return;
-    const nested = listOf(item, 'options', 'values', 'items');
-    if (nested && nested !== item) { for (const child of nested) visit(child, String(item.name || item.groupName || item.optionGroup || group || '')); return; }
-    const id = item.optionId ?? item.id;
-    if (id != null) out.push({ id, name: String(item.name || item.optionName || ''), group: String(item.groupName || item.optionGroup || item.group || group || '') });
+  const visit = (item, group, depth) => {
+    if (!item || typeof item !== 'object' || depth > 4) return;
+    if (Array.isArray(item)) { for (const child of item) visit(child, group, depth + 1); return; }
+    const hasId = entry => entry && typeof entry === 'object' && ID_KEYS.some(key => entry[key] != null && entry[key] !== '');
+    // A group holds a list of options (objects with IDs); an option holding
+    // some other list (prices, images…) is still an option.
+    const lists = Object.values(item).filter(value => Array.isArray(value) && value.some(entry => hasId(entry) ||
+      (entry && typeof entry === 'object' && Object.values(entry).some(inner => Array.isArray(inner) && inner.some(hasId)))));
+    if (lists.length) {
+      const name = text(item, GROUP_KEYS) || group;
+      for (const list of lists) visit(list, name, depth + 1);
+      return;
+    }
+    const idKey = ID_KEYS.find(key => item[key] != null && item[key] !== '');
+    if (!idKey) return;
+    const ownGroup = text(item, GROUP_KEYS.filter(key => !['name', 'title'].includes(key)));
+    out.push({ id: item[idKey], name: text(item, NAME_KEYS), group: ownGroup || group || '' });
   };
-  for (const item of Array.isArray(payload) ? payload : []) visit(item, '');
+  visit(payload, '', 0);
   return out;
+}
+// What the options response looked like (its first entry's field names), for
+// the message when no option could be read from it.
+export function optionsShape(payload) {
+  const list = Array.isArray(payload) ? payload : [];
+  if (!list.length) return 'an empty list';
+  const first = list.find(entry => entry && typeof entry === 'object');
+  if (!first) return list.length + ' entries that are not objects';
+  const describe = object => Object.entries(object).slice(0, 12).map(([key, value]) => key + (Array.isArray(value) ? '[' + value.length + ']' : '')).join(', ');
+  const nested = Object.values(first).find(value => Array.isArray(value) && value[0] && typeof value[0] === 'object');
+  return list.length + ' entries like {' + describe(first) + '}' + (nested ? ', each inner entry like {' + describe(nested[0]) + '}' : '');
 }
 
 export function chooseOptions(family, options, finish) {
@@ -64,8 +93,17 @@ export function chooseOptions(family, options, finish) {
   const pick = wrap.find(o => /image wrap/i.test(o.name)) || wrap.find(o => /mirror/i.test(o.name));
   if (pick && (family === 'C' || family === 'FC')) chosen.push(pick);
   if (FRAMED.has(family)) {
-    const frames = options.filter(o => /frame/i.test(o.group) || /frame/i.test(o.name));
-    const frame = frames.find(o => finishFamily(o.name) === finish);
+    // The frame: an option in a frame group, or named "… frame", or (when
+    // Lumaprints lists the frame as a colour or moulding) a colour option that
+    // is not the canvas wrap, border or hanging hardware.
+    const notFrame = o => /border|wrap|edge|hang|wire|hardware|backing|foam|coat|laminat|depth|bar/i.test(o.group + ' ' + o.name);
+    let frames = options.filter(o => (/frame/i.test(o.group) || /frame/i.test(o.name)) && !/border|wrap|edge|hang|wire|hardware/i.test(o.group));
+    if (!frames.length) frames = options.filter(o => /colou?r|moulding|molding|finish|style/i.test(o.group) && !notFrame(o));
+    if (!frames.length) frames = options.filter(o => !notFrame(o) && ['black', 'white', 'natural', 'brown', 'gold'].includes(finishFamily(o.name)));
+    // A plain colour first ("Black" before "Black with Gold").
+    const plain = o => !/gold|silver|with|&|\//i.test(o.name.replace(finish, ''));
+    const matching = frames.filter(o => finishFamily(o.name) === finish);
+    const frame = matching.find(plain) || matching[0];
     return { chosen: frame ? [...chosen, frame] : chosen, frame, frameColors: [...new Set(frames.map(o => finishFamily(o.name)))] };
   }
   return { chosen, frame: null, frameColors: [] };
@@ -103,6 +141,8 @@ export function lumaprintsShippingMethods(payload) {
     .sort((a, b) => a.cost - b.cost);
 }
 
+// The canvas depth the shop sells, in inches (LUMAPRINTS_CANVAS_DEPTH, else 1.25).
+export const canvasDepth = (env = process.env) => { const v = Number(env.LUMAPRINTS_CANVAS_DEPTH); return v > 0 ? v : 1.25; };
 export async function scanLumaprintsComparisonRows({ rows = [], countryCode, keyOf = rowKey, fresh = false, deps = {} } = {}) {
   const api = { listLumaprintsOptions, getLumaprintsProductPrice, getLumaprintsShippingPrice, ...deps };
   const result = new Map();
@@ -138,18 +178,36 @@ export async function scanLumaprintsComparisonRows({ rows = [], countryCode, key
         meta: { limits: family.map(s => ({ name: s.name, ...s.limits })) } }));
       return;
     }
-    // One quote per subcategory (canvas depth or paper), the cheapest wins.
-    const quotes = await mapLimit(fitting.slice(0, 4), 2, async sub => {
+    // Canvas and framed canvas are the shop's depth (1.25" stretcher bars, as the
+    // Sensaria products), not the thinnest and cheapest Lumaprints offers.
+    const depth = canvasDepth();
+    let candidates = fitting;
+    if ((row?.productCode === 'C' || row?.productCode === 'FC') && fitting.some(s => s.thickness != null)) {
+      candidates = fitting.filter(s => s.thickness === depth);
+      if (!candidates.length) {
+        result.set(key, quoteRecord({ provider: PROVIDER, status: 'not-offered',
+          reason: `Lumaprints has no ${depth}" deep ${PRODUCT_LABELS[row?.productCode] || 'canvas'} in ${row?.size} (it offers ${[...new Set(fitting.map(s => s.thickness).filter(v => v != null))].map(v => v + '"').join(', ') || 'other depths'}).` }));
+        return;
+      }
+    }
+    // One quote per subcategory (paper, or the canvas at the shop's depth), the cheapest wins.
+    const quotes = await mapLimit(candidates.slice(0, 4), 2, async sub => {
       try {
-        const options = flattenOptions(await cached(optionCache, String(sub.id), () => api.listLumaprintsOptions(sub.id)));
+        let options, rawOptions;
+        try { rawOptions = await cached(optionCache, String(sub.id), () => api.listLumaprintsOptions(sub.id)); options = flattenOptions(rawOptions); }
+        catch (error) { return { sub, status: statusForError(error, 'quote-error'), reason: 'Options list failed (' + sub.name + '): ' + (error?.message || error) }; }
         const { chosen, frame, frameColors } = chooseOptions(sub.family, options, finish);
         if (FRAMED.has(sub.family) && !frame) return { sub, status: 'finish-no-match',
-          reason: `Lumaprints ${sub.name} has no ${finish} frame option (frame colours: ${frameColors.join(', ') || 'none listed'}).` };
+          reason: `Lumaprints ${sub.name} has no ${finish} frame option (frame colours: ${frameColors.join(', ') || 'none found'}).` +
+            (frameColors.length ? '' : options.length ? ' Its options: ' + options.map(o => (o.group ? o.group + ': ' : '') + (o.name || '#' + o.id)).join('; ').slice(0, 400) + '.'
+              : ' No option could be read from Lumaprints\' answer: ' + optionsShape(rawOptions).slice(0, 400) + '.') };
         const optionIds = chosen.map(o => o.id);
         const quoteKey = `${sub.id}|${size.width}x${size.height}|${optionIds.join(',')}|${address.countryCode}`;
         return await cached(quoteCache, quoteKey, async () => {
-          const pricing = await api.getLumaprintsProductPrice({ subcategoryId: sub.id, width: size.width, height: size.height, optionIds });
-          const product = amount(pricing?.price ?? pricing?.data?.price ?? pricing?.totalPrice ?? pricing?.total);
+          let pricing;
+          try { pricing = await api.getLumaprintsProductPrice({ subcategoryId: sub.id, width: size.width, height: size.height, optionIds }); }
+          catch (error) { return { sub, status: statusForError(error, 'quote-error'), reason: 'Product price failed (' + sub.name + '): ' + (error?.message || error) }; }
+          const product = amount(pricing?.price ?? pricing?.productPrice ?? pricing?.data?.price ?? pricing?.totalPrice ?? pricing?.total);
           if (product == null || product <= 0) return { sub, status: 'price-unavailable', reason: 'Lumaprints returned no product price.' };
           let shippingPayload;
           try { shippingPayload = await api.getLumaprintsShippingPrice({ recipient, subcategoryId: sub.id, width: size.width, height: size.height, optionIds }); }
@@ -179,7 +237,8 @@ export async function scanLumaprintsComparisonRows({ rows = [], countryCode, key
       currency: best.productCurrency === best.shipCurrency ? best.productCurrency : 'mixed',
       productCost: best.usd.productUsd, shippingCost: best.usd.shippingUsd,
       basis: `Live Lumaprints product cost for ${best.sub.name} at exactly ${row?.size}" + "${best.method.name}" shipping cost to ${describeReferenceAddress(address)}. Currency: ${best.currencySource}.`,
-      meta: { subcategoryId: best.sub.id, productName: best.sub.name, category: best.sub.categoryName, material: best.sub.name,
+      // The option IDs and shipping method, so an order can be placed for exactly this product.
+      meta: { subcategoryId: best.sub.id, optionIds: best.chosen.map(o => Number(o.id)), shippingMethodName: best.method.name, productName: best.sub.name, category: best.sub.categoryName, material: best.sub.name,
         canvasThicknessInches: best.sub.thickness, size: sizeLabel(size), shape: shapeOf(size), customSize: true,
         options: best.chosen.map(o => `${o.group ? o.group + ': ' : ''}${o.name}`), frameColor: best.frame?.name || '',
         shippingMethod: best.method.name, deliveryDays: best.method.minDays != null ? { min: best.method.minDays, max: best.method.maxDays } : null,

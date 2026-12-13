@@ -10,10 +10,10 @@ export function renderListingFeesPage(){
 .feetable td,.feetable th{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}.feetable td.n,.feetable th.n{text-align:right;white-space:nowrap}
 .days{display:grid;gap:4px;margin-top:8px}.day{display:grid;grid-template-columns:90px minmax(0,1fr) 120px;gap:10px;align-items:center;font-size:12px}
 .day .track{height:10px;background:#efede7;border-radius:6px;overflow:hidden}.day .track span{display:block;height:100%;background:var(--green)}
-#lf-month{width:auto}.plan{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:end}.plan input{width:100%}
+#lf-month,#lf-zone{width:auto}#lf-zone{font:inherit;padding:10px;border-radius:8px;border:1px solid #d4d0c6;background:inherit;color:inherit}.plan{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:end}.plan input{width:100%}
 @media(max-width:800px){.stats,.plan{grid-template-columns:1fr 1fr}}</style>
 
-<section class="card" id="totals"><div class="flex"><h2 id="ex-month">This month</h2><div class="pair"><input type="month" id="lf-month" aria-label="Month"><button type="button" id="lf-refresh">Refresh</button></div></div>
+<section class="card" id="totals"><div class="flex"><h2 id="ex-month">This month</h2><div class="pair"><input type="month" id="lf-month" aria-label="Month"><select id="lf-zone" aria-label="Month in time zone" title="The clock the month follows: pick the one whose listing fees match Etsy's Activity summary"><option value="">Month in my time zone</option><option value="UTC">Month in UTC</option><option value="America/New_York">Month in Eastern time</option></select><button type="button" id="lf-refresh">Refresh</button></div></div>
 <p class="muted">The month chosen here is used for everything on this page.</p>
 <div class="stats"><div class="stat">Etsy fees<b id="ex-etsy">–</b><span class="muted">listing and other fees</span></div>
 <div class="stat">ChatGPT<b id="ex-ai">–</b><span class="muted" id="ex-ai-note"></span></div>

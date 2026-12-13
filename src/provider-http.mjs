@@ -59,6 +59,11 @@ function errorDetail(text) {
     const message = parsed?.error?.message || parsed?.error || parsed?.message || parsed?.detail ||
       parsed?.result || parsed?.Message || parsed?.ErrorReferenceCode ||
       (Array.isArray(parsed?.Errors) ? parsed.Errors.map(e => e?.ErrorMessage || e?.Message || e).join('; ') : '');
+    // Validation errors listed by field ({ errors: { "orderItems[0].width": ["…"] } }) say what was wrong.
+    const fields = parsed?.errors && typeof parsed.errors === 'object' && !Array.isArray(parsed.errors)
+      ? Object.entries(parsed.errors).map(([field, list]) => field + ': ' + (Array.isArray(list) ? list.join(', ') : String(list))).join('; ')
+      : Array.isArray(parsed?.errors) ? parsed.errors.map(e => e?.message || e?.field || (typeof e === 'string' ? e : JSON.stringify(e))).join('; ') : '';
+    if (fields) return String((typeof message === 'string' && message ? message + ' — ' : '') + fields).slice(0, 400);
     return String(typeof message === 'string' ? message : JSON.stringify(message)).slice(0, 400);
   } catch {
     return value.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 400);

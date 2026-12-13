@@ -132,7 +132,7 @@ test('an original is made when missing, kept while up to date, and made again wh
 
 test('Artwork Files: the page, the two separate zips, Generate, and an original for every new artwork', () => {
   const server = read('src/server.mjs');
-  assert.match(read('src/admin-sidebar.mjs'), /\{ href:'\/artwork-files', label:'Artwork Files' \}/);
+  assert.match(read('src/admin-sidebar.mjs'), /\{ href:'\/artwork-library', label:'Library' \}, \{ href:'\/artwork-files', label:'Download files' \}/);
   assert.match(server, /url\.pathname\.match\(\/\^\\\/api\\\/artwork-files\\\/\(masters\|originals\)\\\.zip\$\/\)/);
   // New artworks (Product Creator, converter, Daily Listings) and replaced masters get their original.
   assert.match(server, /const manifest = await completeArtworkUpload\(artworkCompleteMatch\[1\]\.toUpperCase\(\)\);\n      queueOriginal\(manifest\.artworkId\);/);

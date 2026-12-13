@@ -37,6 +37,33 @@ function pickOrders(){
       .some(v=>text(v).toLowerCase().includes(query));
   });
 }
+// The ordered listing's first Etsy photo (the first mockup), four loading at a
+// time, kept across refreshes; else the artwork's own picture.
+const thumbs=new Map(),thumbQueue=[],thumbBoxes=new Map();let thumbsActive=0;
+function artworkOf(o){return /^([A-Z]{2,5}\d+)-/.exec(String(o.items?.[0]?.sku||'').toUpperCase())?.[1]||'';}
+function paintThumb(box,o){
+  const id=o.items?.find(i=>i.listingId)?.listingId,known=id?thumbs.get(id):null;
+  box.replaceChildren();
+  const url=known?.url||(known&&artworkOf(o)?'/api/artwork-library/'+artworkOf(o)+'/gallery':'');
+  if(url){const img=document.createElement('img');img.alt='';img.loading='lazy';img.src=url;img.onerror=()=>{box.textContent='No photo';};box.append(img);return;}
+  box.textContent=id&&!known?'…':'No photo';
+}
+function orderThumb(o){
+  const box=document.createElement('span');box.className='order-thumb';thumbBoxes.set(o.receiptId,box);
+  const id=o.items?.find(i=>i.listingId)?.listingId;
+  if(id&&!thumbs.has(id)&&!thumbQueue.includes(id)){thumbQueue.push(id);pumpThumbs();}
+  paintThumb(box,o);return box;
+}
+function pumpThumbs(){
+  while(thumbsActive<4&&thumbQueue.length){
+    const id=thumbQueue.shift();thumbsActive++;
+    api('/api/listing-converter/listing-image?listingId='+encodeURIComponent(id))
+      .then(data=>thumbs.set(id,{url:data.firstImageUrl||null}),()=>thumbs.set(id,{url:null}))
+      .finally(()=>{thumbsActive--;
+        for(const o of orders)if(o.items?.some(i=>i.listingId===id)){const box=thumbBoxes.get(o.receiptId);if(box)paintThumb(box,o);}
+        pumpThumbs();});
+  }
+}
 function renderOrders(){
   const list=$('list');list.replaceChildren();
   const matching=pickOrders();
@@ -50,22 +77,25 @@ function renderOrders(){
     const item=document.createElement('span');item.className='small';
     item.textContent=(o.items||[]).map(i=>i.title).filter(Boolean).join('; ')||'Item details unavailable';
     const status=document.createElement('span');status.className='tag';
-    const progress=o.status==='awaiting_supplier_approval'
+    // Who has the order comes first: linked in Order Tracking, or sent.
+    const progress=o.supplierSource==='tracking'?' · Linked in Order Tracking'
+      : o.status==='supplier_submitted'||o.supplierSource==='submitted'?' · Sent to supplier'
+      : o.supplierSource==='assigned'?(o.submissionState==='rejected'?' · Refused by supplier, not created: fix and submit again':' · Assigned to supplier')
+      : o.status==='awaiting_supplier_approval'
       ? ' · Recommended: '+(o.supplier||'Available')
       : o.status==='approved_for_manual_order'?' · Approved for manual order'
-      : o.automaticRouting?.status==='manual_review'?' · Needs manual review'
+      : o.automaticRouting?.status==='manual_review'?' · Needs manual review'+((o.items||[]).length>1?' (more than one item)':'')
       : o.automaticRouting?.status==='retry'?' · Supplier retry pending'
       : candidate(o)?' · Custom candidate':' · Auto-checking supplier';
     status.textContent=(o.shipped?'Shipped / completed':'Order received')+progress;
-    btn.append(headline,item,status);
-    if(o.status==='awaiting_supplier_approval' || o.status==='approved_for_manual_order'){
-      const supplier=String(o.supplier||'').trim();
-      if(supplier){
-        const name=document.createElement('strong');
-        name.className='supplier-name';name.textContent=supplier.toUpperCase();
-        btn.append(name);
-      }
-    }
+    // The supplier on every order: recommended, sent to, or linked in Order Tracking.
+    const supplier=String(o.supplier||'').trim();
+    const name=document.createElement('strong');
+    name.className='supplier-name'+(supplier?'':' none');
+    name.textContent=supplier?supplier.toUpperCase():(o.shipped?'SUPPLIER NOT RECORDED':'NO SUPPLIER YET');
+    const words=document.createElement('span');words.className='order-text';
+    words.append(headline,item,status,name);
+    btn.append(orderThumb(o),words);
     btn.addEventListener('click',()=>{
       openOrder(o.receiptId).catch(error=>report('Could not load Etsy order #'+o.receiptId+': '+(error.message||String(error)),true));
     });
@@ -91,12 +121,19 @@ async function openOrder(id){
   const shipped=isShipped(receipt);
   const created=receipt.create_timestamp||receipt.created_timestamp||receipt.created_at;
   const date=created?(typeof created==='number'?new Date(created*1000):new Date(created)).toLocaleString():'Date unavailable';
+  // An order held back from automatic routing says why (e.g. two items in one order).
+  const held=review.automaticRouting?.status==='manual_review'&&!shipped
+    ?' · Needs manual review: '+String(review.automaticRouting.message||'the app could not route it automatically.'):'';
   set('order-meta',date+' · '+(shipped?'Shipped / completed':'Not yet shipped')+
-    ' · '+(review.classification||'Not classified'));
+    ' · '+(review.classification||'Not classified')+held);
   // The order goes to whichever supplier its recommendation names: Sensaria by
   // CSV, Artelo through the supplier-order panel, any other by hand.
   const plan=review.regularPlan||{};
-  const supplier=String(plan.supplier||'').toLowerCase();
+  // An order moved to another supplier (its panel's "Move this order") follows
+  // that supplier, not the recommendation it was made with.
+  const listed=orders.find(o=>String(o.receiptId)===String(id));
+  const assigned=listed?.supplierSource==='assigned'?String(listed.supplier||'').toLowerCase():'';
+  const supplier=assigned||String(plan.supplier||'').toLowerCase();
   const open=Boolean(supplier) && review.classification==='regular' &&
     ['awaiting_supplier_approval','approved_for_manual_order'].includes(review.status) &&
     !shipped && !receipt.was_canceled && !receipt.is_canceled;
@@ -104,13 +141,19 @@ async function openOrder(id){
   $('supplier-banner').classList.toggle('hidden',!open);
   $('sensaria-csv').classList.toggle('hidden',!sensaria);
   $('sensaria-csv').disabled=false;
-  $('supplier-name').textContent=open?String(plan.provider||supplier).toUpperCase():'';
+  $('supplier-name').textContent=open?String(assigned||plan.provider||supplier).toUpperCase():'';
+  const eyebrow=$('supplier-eyebrow');
+  if(eyebrow)eyebrow.textContent=assigned&&assigned!==String(plan.supplier||'').toLowerCase()?'Assigned fulfillment supplier (moved from '+String(plan.provider||plan.supplier||'the recommendation')+')':'Recommended fulfillment supplier';
   $('supplier-note').textContent=!open?'':sensaria
     ? 'Manual supplier order · Download the Sensaria CSV below and check artwork, variant and shipping before submitting'
     : artelo
       ? (review.status==='approved_for_manual_order'
         ? 'Approved · Preview the Artelo order below, then submit this one order once it is authorized in Render'
         : 'Approve this supplier on Fulfillment Review first, then preview and submit the Artelo order below')
+      : supplier==='lumaprints'
+        ? (assigned||review.status==='approved_for_manual_order'
+          ? 'Assigned · Preview the Lumaprints order below, then submit this one order once it is authorized in Render'
+          : 'Approve this supplier on Fulfillment Review first, then preview and submit the Lumaprints order below')
       : supplier==='printshrimp'
         ? (review.status==='approved_for_manual_order'
           ? 'Approved · Preview the PrintShrimp order below, then submit this one order once it is authorized in Render'

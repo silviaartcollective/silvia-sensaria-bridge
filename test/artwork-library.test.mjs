@@ -59,7 +59,7 @@ test('the Artwork Library: whole pictures in their own shape, by SKU, opening a 
   assert.match(html, /\.art img\{width:100%;height:100%;object-fit:contain;display:block\}/);
   assert.match(html, /\.gallery\{--row:250px;/);
   assert.match(html, /<button type="button" class="primary" data-files="original">Download original<\/button><button type="button" data-files="master">Download master<\/button><button type="button" data-files="original,master">Download both<\/button>/);
-  assert.match(read('src/admin-sidebar.mjs'), /\{ href:'\/artwork-library', label:'Artwork Library' \}/);
+  assert.match(read('src/admin-sidebar.mjs'), /\{ href:'\/artwork-library', label:'Artwork', also:\['\/artwork-files'\] \}/);
   const client = read('src/artwork-library-client.js');
   assert.match(client, /if\(alone\/target<=target\/joined\)\{place\(row,alone\);row=\[item\];sum=a;\}/);
   assert.match(client, /node\.addEventListener\('click',\(\)=>show\(art\.artworkId\)\);/);

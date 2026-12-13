@@ -21,7 +21,9 @@ export function automaticPreparationDecision(order,{force=false,now=Date.now()}=
    return {action:'skip',reason:'Previously approved or placed supplier order cannot be repriced automatically.'};
  if(status==='awaiting_supplier_approval' && review.regularPlan)
    return {action:'skip',reason:'Supplier recommendation already prepared. Refresh only before approval.'};
- if(!force && review.automaticRouting?.status==='manual_review')
+ // Orders held only for having more than one item are routed now (combined orders).
+ const heldForItems=/one purchased item with quantity one/i.test(String(review.automaticRouting?.message||''));
+ if(!force && review.automaticRouting?.status==='manual_review' && !heldForItems)
    return {action:'skip',reason:'Previous validation requires manual review.'};
  if(!force && review.automaticRouting?.status==='retry' &&
     now<Date.parse(review.automaticRouting.retryAfter||''))
