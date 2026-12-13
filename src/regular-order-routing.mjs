@@ -57,6 +57,9 @@ export function eligibleRegularReceipt(order,expectedShopId) {
   if(receipt.shop_id&&String(receipt.shop_id)!==String(expectedShopId))
     throw new Error('This receipt belongs to another Etsy shop.');
   if(order?.review?.classification==='custom')throw new Error('Custom purchases must use Custom Orders.');
+  // Approved only: nothing was bought yet (Approve never orders anything).
+  if(order?.review?.status==='approved_for_manual_order'&&!order?.review?.approval?.supplierOrderSubmitted&&!order?.review?.supplierOrderId)
+    throw new Error('This order is approved but not placed yet: send it to the supplier from "Order status" below (Preview, then Submit), or place it yourself on the supplier\'s site and record it.');
   if(['approved_for_manual_order','manually_ordered','supplier_submitted','submitted','fulfilled'].includes(order?.review?.status))
     throw new Error('The order has already been placed or fulfilled. Do not submit another.');
   if(order?.review?.approval?.supplierOrderSubmitted || order?.review?.supplierOrderId)

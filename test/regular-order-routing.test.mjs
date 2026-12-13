@@ -59,5 +59,8 @@ test('street and city are required and address updates invalidate the plan',()=>
  assert.notEqual(shippingAddressDigest(receipt),shippingAddressDigest({...receipt,zip:'V2B 9Z9'}));
  assert.throws(()=>shippingAddressDigest({...receipt,first_line:''}),/address is incomplete/);
  const approved={staged:{receipt,source:'manual-etsy-import'},review:{status:'approved_for_manual_order'}};
- assert.throws(()=>eligibleRegularReceipt(approved,123),/already been placed or fulfilled/);
+ // Approved only: refused, but it says it is not placed yet and how to send it.
+ assert.throws(()=>eligibleRegularReceipt(approved,123),/approved but not placed yet: send it to the supplier from "Order status"/);
+ const submitted={...approved,review:{status:'approved_for_manual_order',approval:{supplierOrderSubmitted:true}}};
+ assert.throws(()=>eligibleRegularReceipt(submitted,123),/already been placed or fulfilled/);
 });
