@@ -8,6 +8,7 @@ import { ETSY_WALL_ART_STYLES, canonicalWallArtStyle } from './etsy-style.mjs';
 export const AI_SEO_SETTINGS_KEY = 'settings/ai-seo.json';
 export const DEFAULT_AI_SEO_MODEL = 'gpt-5-mini';
 const OPENAI_RESPONSES_URL = 'https://api.openai.com/v1/responses';
+const OPENAI_MODELS_URL = 'https://api.openai.com/v1/models';
 const NO_SECTION = 'None';
 
 export const DEFAULT_AI_SEO_INSTRUCTIONS = `You write Etsy SEO for wall art prints sold as posters, canvas and framed canvas.
@@ -174,6 +175,30 @@ function openAiError(status, data) {
   return 'ChatGPT could not write the SEO (HTTP ' + status + '): ' + (text || 'no details');
 }
 
+const modelProblem = (status, data) => !(status === 401 || status === 403 || status === 429) &&
+  (data?.error?.code === 'model_not_found' || /model/i.test(data?.error?.param || '') || /model\b.*(deprecated|does not exist|not found)/i.test(data?.error?.message || ''));
+
+// A replacement when OpenAI retires the model in the settings: the newest
+// "gpt-N-mini" (or "gpt-N.M-mini") the account offers, else the newest plain
+// "gpt-N". Dated snapshots and audio/realtime/search variants are skipped.
+export function pickReplacementModel(ids = [], current = '') {
+  const version = (id, suffix) => { const m = new RegExp('^gpt-(\\d+(?:\\.\\d+)?)' + suffix + '$').exec(id); return m ? Number(m[1]) : null; };
+  for (const suffix of ['-mini', '']) {
+    const best = ids.map(id => [id, version(String(id), suffix)]).filter(([id, v]) => v != null && id !== current)
+      .sort((a, b) => b[1] - a[1])[0];
+    if (best) return best[0];
+  }
+  return '';
+}
+
+// Chosen once per run when the saved model is retired; also saved to the settings.
+let replacedModel = null;
+
+async function saveReplacementModel(model) {
+  const current = await loadAiSeoSettings();
+  await saveAiSeoSettings({ instructions: current.custom ? current.instructions : DEFAULT_AI_SEO_INSTRUCTIONS, model });
+}
+
 function replyText(data) {
   if (data?.status === 'incomplete')
     throw new Error('ChatGPT stopped before finishing (' + (data.incomplete_details?.reason || 'incomplete') + ').');
@@ -193,7 +218,7 @@ function replyText(data) {
 export async function generateEtsySeo({
   image, orientation = '', sections = [], shopName = '', previous = null,
   settings = null, apiKey = process.env.OPENAI_API_KEY, fetchImpl = fetch, timeoutMs = 120000,
-  onUsage = () => {}
+  onUsage = () => {}, saveModel = saveReplacementModel
 } = {}) {
   if (!String(apiKey || '').trim()) throw new Error('ChatGPT is not connected: add OPENAI_API_KEY in Render.');
   if (!image?.base64) throw new Error('An artwork image is needed to write the SEO.');
@@ -212,7 +237,7 @@ export async function generateEtsySeo({
     'Current title: ' + clean(previous.title, 200),
     'Current tags: ' + (previous.tags || []).join(', '));
   const request = {
-    model: options.model,
+    model: replacedModel?.from === options.model ? replacedModel.to : options.model,
     instructions: options.instructions,
     input: [{ role: 'user', content: [
       { type: 'input_text', text: lines.filter(line => line !== '').join('\n') },
@@ -222,23 +247,41 @@ export async function generateEtsySeo({
     max_output_tokens: 6000
   };
   // Reasoning models think a little: enough to follow the title pattern closely.
-  if (/^(gpt-5|o\d)/i.test(options.model)) request.reasoning = { effort: 'medium' };
+  const reasoning = () => { if (/^(gpt-[5-9]|gpt-\d\d|o\d)/i.test(request.model)) request.reasoning = { effort: 'medium' }; else delete request.reasoning; };
+  reasoning();
+  const headers = { authorization: 'Bearer ' + String(apiKey).trim(), 'content-type': 'application/json' };
+  // When OpenAI has retired the model, switch once to the newest one the
+  // account offers and remember it, instead of failing every listing.
+  let swapped = false;
+  const post = async () => {
+    for (;;) {
+      const response = await fetchImpl(OPENAI_RESPONSES_URL, { method: 'POST', headers, body: JSON.stringify(request), signal: AbortSignal.timeout(timeoutMs) });
+      let data = null;
+      try { data = await response.json(); } catch {}
+      if (response.ok) return data;
+      if (swapped || !modelProblem(response.status, data)) throw new Error(openAiError(response.status, data));
+      swapped = true;
+      let ids = [];
+      try {
+        const list = await fetchImpl(OPENAI_MODELS_URL, { headers, signal: AbortSignal.timeout(30000) });
+        ids = ((await list.json())?.data || []).map(item => item?.id).filter(Boolean);
+      } catch {}
+      const next = pickReplacementModel(ids, request.model);
+      if (!next) throw new Error(openAiError(response.status, data));
+      replacedModel = { from: options.model, to: next };
+      request.model = next;
+      reasoning();
+      try { await saveModel(next); } catch {}
+    }
+  };
 
   let problems = [], earlierTags = [], usage = { input_tokens: 0, output_tokens: 0 };
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const response = await fetchImpl(OPENAI_RESPONSES_URL, {
-      method: 'POST',
-      headers: { authorization: 'Bearer ' + String(apiKey).trim(), 'content-type': 'application/json' },
-      body: JSON.stringify(request),
-      signal: AbortSignal.timeout(timeoutMs)
-    });
-    let data = null;
-    try { data = await response.json(); } catch {}
-    if (!response.ok) throw new Error(openAiError(response.status, data));
+    const data = await post();
     usage.input_tokens += Number(data?.usage?.input_tokens || 0);
     usage.output_tokens += Number(data?.usage?.output_tokens || 0);
     // Each response is billed, a retried one too: recorded for Fees & Expenses.
-    void onUsage({ model: data?.model || options.model, input_tokens: data?.usage?.input_tokens, output_tokens: data?.usage?.output_tokens });
+    void onUsage({ model: data?.model || request.model, input_tokens: data?.usage?.input_tokens, output_tokens: data?.usage?.output_tokens });
     let reply;
     try { reply = JSON.parse(replyText(data)); }
     catch (error) { if (attempt === 2) throw error; problems = [String(error.message || error)]; continue; }
@@ -248,7 +291,7 @@ export async function generateEtsySeo({
     // Fewer than 13 tags after a second try still make a listing: missingTags
     // says how many to add by hand.
     if (!checked.problems.length && (tags.length === 13 || (attempt === 2 && tags.length)))
-      return { ...checked.seo, tags, ...(tags.length < 13 ? { missingTags: 13 - tags.length } : {}), model: options.model, usage };
+      return { ...checked.seo, tags, ...(tags.length < 13 ? { missingTags: 13 - tags.length } : {}), model: request.model, usage };
     earlierTags = checked.seo.tags;
     problems = [...checked.problems, ...(checked.tagProblem ? [checked.tagProblem] : [])];
     // One more try, saying what was wrong.
