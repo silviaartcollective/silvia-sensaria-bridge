@@ -15,6 +15,7 @@ import { resolveProviderArtworkAsset } from './fulfillment-assets.mjs';
 import { artworkObjectExists } from './r2.mjs';
 import { createArteloOrder, getArteloOrder, validateArteloOrderPriceCheck, apiSizeFromLabel } from './artelo.mjs';
 import { ledgerStore, transition, blockedBy } from './supplier-order-ledger.mjs';
+import { iossNote, iossRequired, iossHoldReason } from './ioss.mjs';
 
 const flag = (env, name) => String(env[name] || '').trim().toLowerCase() === 'true';
 const words = value => String(value ?? '').trim();
@@ -195,6 +196,9 @@ export async function previewArteloOrder(receiptId, { shopId, prefix = 'SAC', la
   catch (error) { blockers.push(error.message); }
   if (!plan) blockers.push('No supplier recommendation has been prepared.');
   else if (plan.supplier !== 'artelo') blockers.push(`The recommended supplier is ${plan.provider || plan.supplier}, not Artelo.`);
+  const destination = { supplier: 'artelo', country: String(receipt.country_iso || '').toUpperCase(), zip: receipt.zip, env: d.env || process.env };
+  const customsNote = iossNote(destination);
+  if (automatic && iossRequired(destination)) blockers.push(iossHoldReason('artelo'));
   if (automatic) {
     if (review.status !== 'awaiting_supplier_approval') blockers.push(`The order is ${review.status || 'not reviewed'}, not a new recommendation.`);
   } else if (review.status !== 'approved_for_manual_order' || !review.approval?.planSignature || review.approval.planSignature !== plan?.signature)
@@ -248,7 +252,7 @@ export async function previewArteloOrder(receiptId, { shopId, prefix = 'SAC', la
   else if (!receiptAllowed(settings, id)) switches.push(`receipt ${id} is not in SUPPLIER_SUBMISSION_ALLOWED_RECEIPTS (or set it to all)`);
   const visible = payload ? { ...payload, items: payload.items.map((item, index) => ({ ...item, productInfo: { ...item.productInfo,
     designs: item.productInfo.designs.map(() => ({ sourceImage: { url: '(signed R2 link to ' + (assets[index]?.key || '') + ')' } })) } })) } : null;
-  return { receiptId: id, ready: !blockers.length && !switches.length, blockers, switches, payload: visible,
+  return { receiptId: id, ready: !blockers.length && !switches.length, blockers, switches, customsNote, payload: visible,
     artwork: asset ? { key: asset.key, width: asset.width, height: asset.height, orientation: asset.orientation, ratio: asset.ratio } : null,
     expectedCost: { approvedQuoteUsd: plan?.quotedTotalUsd ?? null, approvedModeledUsd: plan?.modeledLandedUsd ?? null,
       arteloPriceCheck: price ? { productionCost: price.productionCost, shippingCost: price.shippingCost,

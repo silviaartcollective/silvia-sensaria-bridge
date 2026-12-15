@@ -23,6 +23,7 @@ import { artworkObjectExists } from './r2.mjs';
 import { createPrintShrimpOrder, validatePrintShrimpOrderPreview, getPrintShrimpOrder, PRINTSHRIMP_PRINT_SIZES, PRINTSHRIMP_PRINT_PAPER_TYPE } from './printshrimp.mjs';
 import { artworkObjectInfo, getJsonObject, putJsonObject, isMissingR2Object } from './r2.mjs';
 import { ledgerStore, transition, blockedBy } from './supplier-order-ledger.mjs';
+import { iossNote, iossRequired, iossHoldReason } from './ioss.mjs';
 
 const flag = (env, name) => String(env[name] || '').trim().toLowerCase() === 'true';
 const words = value => String(value ?? '').trim();
@@ -118,6 +119,9 @@ export async function previewPrintShrimpOrder(receiptId, { shopId, latestReceipt
   catch (error) { blockers.push(error.message); }
   if (!plan) blockers.push('No supplier recommendation has been prepared.');
   else if (plan.supplier !== 'printshrimp') blockers.push(`The recommended supplier is ${plan.provider || plan.supplier}, not PrintShrimp.`);
+  const destination = { supplier: 'printshrimp', country: String(receipt.country_iso || '').toUpperCase(), zip: receipt.zip, env: d.env || process.env };
+  const customsNote = iossNote(destination);
+  if (automatic && iossRequired(destination)) blockers.push(iossHoldReason('printshrimp'));
   if (automatic) {
     if (review.status !== 'awaiting_supplier_approval') blockers.push(`The order is ${review.status || 'not reviewed'}, not a new recommendation.`);
   } else if (review.status !== 'approved_for_manual_order' || !review.approval?.planSignature || review.approval.planSignature !== plan?.signature)
@@ -189,7 +193,7 @@ export async function previewPrintShrimpOrder(receiptId, { shopId, latestReceipt
   if (automatic) { if (!settings.autoEnabled) switches.push('PRINTSHRIMP_AUTO_SUBMIT_ENABLED is not true'); }
   else if (!settings.allReceipts && !settings.allowedReceipts.has(id)) switches.push(`receipt ${id} is not in SUPPLIER_SUBMISSION_ALLOWED_RECEIPTS (or set it to all)`);
   const visible = payload ? { ...payload, products: payload.products.map((p, index) => ({ ...p, image: { artwork_url: '(private link to ' + (assets[index]?.key || '') + ')' } })) } : null;
-  return { receiptId: id, supplier: 'printshrimp', ready: !blockers.length && !switches.length, blockers, switches, payload: visible,
+  return { receiptId: id, supplier: 'printshrimp', ready: !blockers.length && !switches.length, blockers, switches, customsNote, payload: visible,
     artwork: asset ? { key: asset.key, width: asset.width, height: asset.height, orientation: asset.orientation, ratio: asset.ratio,
       sizeBytes: asset.sizeBytes ?? null, replacedLargeCrop: asset.replacedLargeCrop || null } : null,
     artworks: assets.map(a => a ? { key: a.key, width: a.width, height: a.height, orientation: a.orientation, ratio: a.ratio, sizeBytes: a.sizeBytes ?? null } : null),

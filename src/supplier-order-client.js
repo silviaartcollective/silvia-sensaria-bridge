@@ -44,6 +44,7 @@ function previewText(p){
   line('Ship to',[a.name,a.street1,a.street2,a.city,a.state,a.zipcode,a.countryCode].filter(Boolean).join(', ')),
   line('Approved quote',money(c.approvedQuoteUsd)+' (with reserve '+money(c.approvedModeledUsd)+')'),
   line('Artelo price check',pc?money(pc.total)+' '+(pc.currency||'')+' = production '+money(pc.productionCost)+' + shipping '+money(pc.shippingCost)+' + tax '+money(pc.taxes):'not run'),
+  ...(p.customsNote?['Customs (IOSS): '+p.customsNote]:[]),
   line('Submission record',p.submission?p.submission.provider+' · '+p.submission.state:'none'),
   ...((p.blockers||[]).length?['Blocked:',...p.blockers.map(b=>' • '+b)]:['No blockers.']),
   ...((p.switches||[]).length?['Not authorized yet:',...p.switches.map(b=>' • '+b)]:['Authorized for this one order.'])
@@ -60,6 +61,7 @@ function printShrimpPreviewText(p){
   line('Ship to',[a.name,a.address1,a.address2,a.city,a.state,a.zip,a.country].filter(Boolean).join(', ')),
   line('Approved quote',money(c.approvedQuoteUsd)+' (with reserve '+money(c.approvedModeledUsd)+')'),
   line('PrintShrimp price now',pc?(pc.total!=null&&Number.isFinite(pc.total)?pc.total.toFixed(2)+' '+(pc.currency||'')+' (product '+pc.product+' + shipping '+pc.shipping+')':'—')+(pc.totalUsd!=null?' ≈ '+money(pc.totalUsd):''):'not run'),
+  ...(p.customsNote?['Customs (IOSS): '+p.customsNote]:[]),
   line('Submission record',p.submission?p.submission.provider+' · '+p.submission.state:'none'),
   ...((p.blockers||[]).length?['Blocked:',...p.blockers.map(b=>' • '+b)]:['No blockers.']),
   ...((p.switches||[]).length?['Not authorized yet:',...p.switches.map(b=>' • '+b)]:['Authorized for this one order.'])
@@ -74,6 +76,7 @@ function lumaprintsPreviewText(p){
   line('Lumaprints order reference',p.reference),
   line('Ship to',[[r.firstName,r.lastName].filter(Boolean).join(' '),r.addressLine1,r.addressLine2,r.city,r.state,r.zipCode,r.country].filter(Boolean).join(', ')),
   line('Lumaprints price',money(c.lumaprintsQuoteUsd)+(c.approvedQuoteUsd!=null?' (approved '+money(c.approvedQuoteUsd)+')':'')+' · product + shipping as quoted live'),
+  ...(p.customsNote?['Customs (IOSS): '+p.customsNote]:[]),
   line('Submission record',p.submission?p.submission.provider+' · '+p.submission.state:'none'),
   ...((p.blockers||[]).length?['Blocked:',...p.blockers.map(b=>' • '+b)]:['No blockers.']),
   ...((p.switches||[]).length?['Not authorized yet:',...p.switches.map(b=>' • '+b)]:['Authorized for this one order.'])

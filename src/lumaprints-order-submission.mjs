@@ -20,6 +20,7 @@ import { artworkObjectExists } from './r2.mjs';
 import { submitLumaprintsOrder, findLumaprintsOrderByExternalId, lumaprintsOrderItem } from './lumaprints.mjs';
 import { scanLumaprintsComparisonRows } from './lumaprints-comparison.mjs';
 import { ledgerStore, transition, blockedBy } from './supplier-order-ledger.mjs';
+import { iossNote } from './ioss.mjs';
 
 const flag = (env, name) => String(env[name] || '').trim().toLowerCase() === 'true';
 const words = value => String(value ?? '').trim();
@@ -94,6 +95,7 @@ export async function previewLumaprintsOrder(receiptId, { shopId, latestReceipt 
   const review = order?.review || {}, plan = review.regularPlan || null;
   const blockers = [];
   let eligible = null;
+  const customsNote = iossNote({ supplier: 'lumaprints', country: String(receipt.country_iso || '').toUpperCase(), zip: receipt.zip, env: d.env || process.env });
   try { eligible = checkEligible(order, receipt, shopId ?? receipt.shop_id); }
   catch (error) { blockers.push(error.message); }
   const ledger = await d.ledger.read(id);
@@ -145,7 +147,7 @@ export async function previewLumaprintsOrder(receiptId, { shopId, latestReceipt 
   if (!settings.lumaprintsEnabled) switches.push('LUMAPRINTS_FULFILLMENT_ENABLED is not true');
   if (!settings.storeIdSet) switches.push('LUMAPRINTS_STORE_ID is not set (Supplier Comparison → Test on Lumaprints lists it)');
   if (!settings.allReceipts && !settings.allowedReceipts.has(id)) switches.push(`receipt ${id} is not in SUPPLIER_SUBMISSION_ALLOWED_RECEIPTS (or set it to all)`);
-  return { receiptId: id, supplier: 'lumaprints', ready: !blockers.length && !switches.length, blockers, switches, reference,
+  return { receiptId: id, supplier: 'lumaprints', ready: !blockers.length && !switches.length, blockers, switches, customsNote, reference,
     recipient, items: lines.map(line => ({ artworkId: line.item.artworkId, size: line.item.size, quantity: line.item.quantity,
       product: line.quote?.meta?.productName || '', options: line.quote?.meta?.options || [], shippingMethod: line.quote?.meta?.shippingMethodName || '',
       totalUsd: line.quote?.totalUsd ?? null, artwork: line.asset ? { key: line.asset.key, width: line.asset.width, height: line.asset.height, ratio: line.asset.ratio } : null,
