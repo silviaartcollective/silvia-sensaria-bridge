@@ -54,7 +54,7 @@ export function renderMockupPresetsSection({forRepost=false}={}){
 export function renderChatGptSection(){
   return `<section class="card" id="chatgpt"><div class="flex"><h2>ChatGPT SEO</h2><span class="muted" id="ai-state"></span></div>
 <p class="muted">Used by Daily Listings, the Listing Reposter and Write SEO with ChatGPT in the Product Creator. ChatGPT sees the artwork and these instructions, picks the Etsy style and shop section from your lists, and the app checks its answer against Etsy's limits (140-character title, 13 tags of up to 20 characters).</p>
-<label>Model <span class="muted">an OpenAI model name; gpt-5-mini costs under 1 cent per listing</span><input id="ai-model" placeholder="gpt-5-mini"></label>
+<label>Model <span class="muted">an OpenAI model name (a mini model costs under 1 cent per listing); if OpenAI retires it, the app switches to the newest mini model by itself</span><input id="ai-model" placeholder="the built-in model"></label>
 <label>Instructions <span class="muted">paste your own SEO rules here, for example the instructions of your custom GPT</span><textarea id="ai-instructions"></textarea></label>
 <div class="flex"><button type="button" id="ai-default">Use the built-in instructions</button><button class="primary" type="button" id="ai-save">Save ChatGPT settings</button></div>
 <div id="ai-status" class="notice hidden" role="status"></div>
