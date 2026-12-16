@@ -3,6 +3,7 @@ import { createEtsyTokenStore } from './etsy-token-store.mjs';
 import { scanFirstPhotos, cropFirstPhotos, stopFirstPhotoJob, firstPhotoJobRunning, zoomedSinceSeconds } from './first-photo-crop.mjs';
 import { createConverterMapUpdater } from './converter-map-store.mjs';
 import { supplierArtworkLink, isSupplierArtworkPath, verifySupplierArtworkPath } from './supplier-artwork-link.mjs';
+import { supplierArtworkCopy } from './supplier-artwork-copy.mjs';
 import { planAddSize, addSizeToInventory } from './listing-add-size.mjs';
 import { checkRedoInput, createRedoRunner } from './listing-redo.mjs';
 import { listingIdFrom, checkCustomRequest, planCustomListing } from './custom-listing.mjs';
@@ -4675,12 +4676,12 @@ const server = http.createServer(async (req, res) => {
       // Lumaprints (lumaprints-order-submission.mjs): each item's product and price
       // looked up live, the artwork as this app's expiring link, sent once.
       if(action==='lumaprints-preview'){
-        const preview=await previewLumaprintsOrder(id,{shopId,latestReceipt:latest,deps:printShrimpDeps});
+        const preview=await previewLumaprintsOrder(id,{shopId,latestReceipt:latest,deps:{...printShrimpDeps,supplierCopy:supplierArtworkCopy}});
         delete preview._payload;
         return sendJson(res,200,{ok:true,preview});
       }
       if(action==='lumaprints-submit')
-        return sendJson(res,200,{ok:true,submission:await submitLumaprintsOrderForReceipt(id,await readJsonBody(req),{shopId,latestReceipt:latest,deps:printShrimpDeps})});
+        return sendJson(res,200,{ok:true,submission:await submitLumaprintsOrderForReceipt(id,await readJsonBody(req),{shopId,latestReceipt:latest,deps:{...printShrimpDeps,supplierCopy:supplierArtworkCopy}})});
       if(action==='printshrimp-submit')
         return sendJson(res,200,{ok:true,submission:await submitPrintShrimpOrder(id,await readJsonBody(req),{shopId,latestReceipt:latest,deps:printShrimpDeps})});
       if(action==='artelo-preview'){
