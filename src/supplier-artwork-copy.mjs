@@ -1,54 +1,34 @@
-// A smaller copy of a very large production crop for suppliers that cannot
-// read it: Lumaprints refused a 17499×11666 (200-megapixel) crop with "the
-// aspect ratio of the image is not same as the ordered size" though it was
-// exactly 3:2. The copy keeps the shape: both sides are divided by the same
-// factor (2, 4 or 8, which JPEG decodes cheaply), so the long side is at most
-// 12000 px — still about 200 dpi on a 60-inch print. It is made once and kept
-// next to the crop in R2.
-import sharp from 'sharp';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { rm } from 'node:fs/promises';
-import { artworkObjectExists, downloadArtworkObjectToFile, putArtworkFile } from './r2.mjs';
-
+// A smaller artwork file for Lumaprints when the production crop is very large.
+// Lumaprints refused a 17499×11666 crop as "the aspect ratio of the image is not
+// same as the ordered size" though it was exactly 3:2. Resizing that file on the
+// server needs more memory than the app has (a 200-megapixel progressive JPEG),
+// so the PC crop worker makes it: an exact-size crop of a smaller size of the
+// same shape (26x39 for 40x60), 300 dpi, long side at most 12000 px.
 export const SUPPLIER_MAX_LONG_SIDE = 12000;
+const MAX_LONG_INCHES = SUPPLIER_MAX_LONG_SIDE / 300;
 
-export function supplierCopyPlan({ width, height } = {}, max = SUPPLIER_MAX_LONG_SIDE) {
-  const w = Number(width), h = Number(height);
-  if (!(w > 0 && h > 0) || Math.max(w, h) <= max) return null;
-  let factor = 2;
-  while (Math.max(w, h) / factor > max) factor *= 2;
-  return { factor, width: Math.round(w / factor), height: Math.round(h / factor) };
-}
-
-export const supplierCopyKey = (key, plan) => String(key).replace(/\.[^./]+$/, '') + `-supplier-${plan.width}x${plan.height}.jpg`;
-
-// asset: { key, width, height, ... } → the same asset or its smaller copy.
-export async function supplierArtworkCopy(asset, {
-  exists = artworkObjectExists, download = downloadArtworkObjectToFile, upload = putArtworkFile, resize = resizeFile
-} = {}) {
-  const plan = supplierCopyPlan(asset || {});
-  if (!plan) return asset;
-  const key = supplierCopyKey(asset.key, plan);
-  const copy = { ...asset, key, width: plan.width, height: plan.height, replacedLargeCrop: asset.key };
-  if (await exists(key)) return copy;
-  const id = randomUUID(), source = join(tmpdir(), `supplier-src-${id}`), output = join(tmpdir(), `supplier-out-${id}.jpg`);
-  try {
-    await download(asset.key, source);
-    await resize(source, output, plan);
-    await upload({ key, filePath: output, contentType: 'image/jpeg' });
-    return copy;
-  } finally {
-    await rm(source, { force: true }).catch(() => {});
-    await rm(output, { force: true }).catch(() => {});
+// The largest size of exactly the same shape whose long side is at most 40 in.
+export function smallerSameShapeSize(size) {
+  const [a, b] = String(size).toLowerCase().split('x').map(Number);
+  if (!(a > 0 && b > 0)) return null;
+  const short = Math.min(a, b), long = Math.max(a, b);
+  for (let candidate = Math.floor(MAX_LONG_INCHES); candidate >= 4; candidate--) {
+    const other = candidate * short / long;
+    if (Math.abs(other * 100 - Math.round(other * 100)) < 1e-6) return Math.round(other * 100) / 100 + 'x' + candidate;
   }
+  return null;
 }
 
-async function resizeFile(source, output, plan) {
-  await sharp(source, { limitInputPixels: false, sequentialRead: true })
-    .resize(plan.width, plan.height, { fit: 'fill' })
-    .jpeg({ quality: 92, chromaSubsampling: '4:4:4' })
-    .withMetadata({ density: 300 })
-    .toFile(output);
+export const needsSupplierCopy = asset => Math.max(Number(asset?.width) || 0, Number(asset?.height) || 0) > SUPPLIER_MAX_LONG_SIDE;
+
+// asset: the production crop; item: { artworkId, size }; sizeCrop(artworkId, size)
+// returns a ready crop ({ key, url, width, height, ... }) or { queued, message }.
+export async function supplierArtworkCopy(asset, item, { sizeCrop }) {
+  if (!needsSupplierCopy(asset)) return asset;
+  const size = smallerSameShapeSize(item?.size);
+  if (!size) throw new Error(`The ${asset.width}×${asset.height} artwork is too large for Lumaprints and no smaller size of the same shape was found: order this one in the Lumaprints dashboard.`);
+  const crop = await sizeCrop(item.artworkId, size);
+  if (crop?.key && crop?.url) return { ...asset, ...crop, replacedLargeCrop: asset.key };
+  throw new Error(`The artwork is ${asset.width}×${asset.height} px, too large for Lumaprints to read. ` +
+    (crop?.message || `A ${size} copy (same shape, 300 dpi) is needed.`) + ' Preview again once the PC crop worker has made it.');
 }
