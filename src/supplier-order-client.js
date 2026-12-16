@@ -75,6 +75,7 @@ function lumaprintsPreviewText(p){
    (i.artwork?'\n    artwork '+i.artwork.key+' ('+i.artwork.width+'×'+i.artwork.height+')':'')+(i.imageCheck?'\n    Lumaprints image check: '+i.imageCheck:''))),
   line('Lumaprints order reference',p.reference),
   line('Ship to',[[r.firstName,r.lastName].filter(Boolean).join(' '),r.addressLine1,r.addressLine2,r.city,r.state,r.zipCode,r.country].filter(Boolean).join(', ')),
+  ...(p.shipping?[line('Shipping to this address',p.shipping.method+(p.shipping.carrier?' ('+p.shipping.carrier+')':'')+(p.shipping.cost!=null?' · '+p.shipping.cost:'')+(p.shipping.note?' · Lumaprints says: '+p.shipping.note:''))]:[]),
   line('Lumaprints price',money(c.lumaprintsQuoteUsd)+(c.approvedQuoteUsd!=null?' (approved '+money(c.approvedQuoteUsd)+')':'')+' · product + shipping as quoted live'),
   ...(p.customsNote?['Customs (IOSS): '+p.customsNote]:[]),
   line('Submission record',p.submission?p.submission.provider+' · '+p.submission.state:'none'),

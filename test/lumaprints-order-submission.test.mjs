@@ -26,6 +26,8 @@ function world({ ledger = transition(null, 'prepared', { provider: 'lumaprints',
       meta: { subcategoryId: 101002, optionIds: [3, 7], productName: '1.25" Canvas', options: ['Wrap: Mirror'], shippingMethodName: 'Standard' } }),
     submitOrder: submit || (async payload => { state.sent.push(payload); return { duplicate: false, order: { orderNumber: 'LP-555' } }; }),
     findOrder: async () => null,
+    checkImage: async () => ({ checked: true, ok: true }),
+    orderShipping: async () => ({ message: '', shippingMethods: [{ carrier: 'FedEx/UPS/GLS', method: 'ground', cost: 21.5 }, { carrier: 'FedEx/UPS/GLS', method: '2_day', cost: 40 }] }),
     trackingRecord: async () => null
   };
   return { state, deps };
@@ -97,4 +99,14 @@ test('recipient and print orientation', () => {
   assert.deepEqual(orientedSize('30x40', { width: 9000, height: 12000 }), { width: 30, height: 40 });
   const { issues } = lumaprintsRecipient({ name: 'A', first_line: '1 St', city: 'X', zip: '1', country_iso: 'US' });
   assert.ok(issues.some(i => /state or province/.test(i)));
+});
+
+test('the order ships with the cheapest method Lumaprints offers for the real address', async () => {
+  const w = world();
+  const preview = await previewLumaprintsOrder(RECEIPT, { shopId: 77, deps: w.deps });
+  assert.equal(preview.shipping.method, 'ground');
+  const noCarrier = world();
+  noCarrier.deps.orderShipping = async () => ({ message: 'Standard carriers are temporarily unavailable for this address.', shippingMethods: [] });
+  const blocked = await previewLumaprintsOrder(RECEIPT, { shopId: 77, deps: noCarrier.deps });
+  assert.ok(blocked.blockers.some(b => /no shipping to this address.*temporarily unavailable/.test(b)));
 });
