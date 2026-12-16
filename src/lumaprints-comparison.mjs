@@ -90,7 +90,10 @@ export function optionsShape(payload) {
 export function chooseOptions(family, options, finish) {
   const chosen = [];
   const wrap = options.filter(o => /border|wrap|edge/i.test(o.group) || /wrap/i.test(o.name));
-  const pick = wrap.find(o => /image wrap/i.test(o.name)) || wrap.find(o => /mirror/i.test(o.name));
+  // Mirror Wrap: Lumaprints mirrors the edges, so the file is just the front at
+  // the ordered shape. Image Wrap needs the side bleed in the file, and a crop
+  // of the ordered shape is then refused as the wrong aspect ratio.
+  const pick = wrap.find(o => /mirror/i.test(o.name)) || wrap.find(o => /image wrap/i.test(o.name));
   if (pick && (family === 'C' || family === 'FC')) chosen.push(pick);
   if (FRAMED.has(family)) {
     // The frame: an option in a frame group, or named "… frame", or (when
