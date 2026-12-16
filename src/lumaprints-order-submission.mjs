@@ -17,8 +17,8 @@ import { readOrder, saveReview, validReceiptId } from './custom-order-store.mjs'
 import { eligibleRegularReceipt } from './regular-order-routing.mjs';
 import { resolveProviderArtworkAsset } from './fulfillment-assets.mjs';
 import { artworkObjectExists } from './r2.mjs';
-import { submitLumaprintsOrder, findLumaprintsOrderByExternalId, lumaprintsOrderItem, checkLumaprintsImage } from './lumaprints.mjs';
-import { scanLumaprintsComparisonRows } from './lumaprints-comparison.mjs';
+import { submitLumaprintsOrder, findLumaprintsOrderByExternalId, lumaprintsOrderItem, checkLumaprintsImage, getLumaprintsOrderShipping } from './lumaprints.mjs';
+import { scanLumaprintsComparisonRows, lumaprintsShippingMethods } from './lumaprints-comparison.mjs';
 import { ledgerStore, transition, blockedBy } from './supplier-order-ledger.mjs';
 import { iossNote } from './ioss.mjs';
 
@@ -80,7 +80,7 @@ async function quoteItem(item, countryCode) {
 
 function defaultDeps() {
   return { readOrder, saveReview, resolveAsset: resolveProviderArtworkAsset, artworkExists: artworkObjectExists,
-    quoteItem, checkImage: checkLumaprintsImage, submitOrder: submitLumaprintsOrder, findOrder: findLumaprintsOrderByExternalId, publicArtworkUrl: null,
+    quoteItem, checkImage: checkLumaprintsImage, orderShipping: getLumaprintsOrderShipping, submitOrder: submitLumaprintsOrder, findOrder: findLumaprintsOrderByExternalId, publicArtworkUrl: null,
     ledger: ledgerStore(), trackingRecord: async () => null, env: process.env, now: () => new Date() };
 }
 
@@ -156,6 +156,23 @@ export async function previewLumaprintsOrder(receiptId, { shopId, latestReceipt 
   }
   const reference = lumaprintsReference(items[0]?.artworkId || plan?.artworkId, id);
   const payload = lines.length && lines.every(line => line.payload) ? { externalId: reference, recipient, items: lines.map(line => line.payload) } : null;
+  // Shipping to this buyer's address: the order is sent with the cheapest
+  // method Lumaprints offers there, not "default", which can pick a carrier
+  // that does not serve the address.
+  let shipping = null;
+  if (payload && !blockers.length) {
+    try {
+      const answer = await d.orderShipping({ recipient, items: payload.items });
+      const methods = lumaprintsShippingMethods(answer);
+      const note = String(answer?.message || '').trim();
+      if (!methods.length) blockers.push('Lumaprints has no shipping to this address for this order' + (note ? ': ' + note : '.') +
+        ' Check the address on Etsy (unit and street on one line), or order it in the Lumaprints dashboard or with another supplier.');
+      else {
+        payload.shippingMethod = methods[0].name;
+        shipping = { method: methods[0].name, carrier: methods[0].carrier, cost: methods[0].cost, note, others: methods.slice(1, 4).map(m => m.name + ' ' + m.cost) };
+      }
+    } catch (error) { blockers.push('Lumaprints shipping to this address could not be checked: ' + (error?.message || error)); }
+  }
   // Lumaprints' price for this order: each item's product and shipping as quoted.
   const totalUsd = lines.reduce((sum, line) => sum + (Number(line.quote?.totalUsd) || 0) * Number(line.item.quantity || 1), 0);
   if (approved && Number.isFinite(plan?.quotedTotalUsd) && totalUsd > 0 && Math.abs(totalUsd - plan.quotedTotalUsd) > Math.max(2, plan.quotedTotalUsd * 0.15))
@@ -165,7 +182,7 @@ export async function previewLumaprintsOrder(receiptId, { shopId, latestReceipt 
   if (!settings.lumaprintsEnabled) switches.push('LUMAPRINTS_FULFILLMENT_ENABLED is not true');
   if (!settings.storeIdSet) switches.push('LUMAPRINTS_STORE_ID is not set (Supplier Comparison → Test on Lumaprints lists it)');
   if (!settings.allReceipts && !settings.allowedReceipts.has(id)) switches.push(`receipt ${id} is not in SUPPLIER_SUBMISSION_ALLOWED_RECEIPTS (or set it to all)`);
-  return { receiptId: id, supplier: 'lumaprints', ready: !blockers.length && !switches.length, blockers, switches, customsNote, reference,
+  return { receiptId: id, supplier: 'lumaprints', ready: !blockers.length && !switches.length, blockers, switches, customsNote, reference, shipping,
     recipient, items: lines.map(line => ({ artworkId: line.item.artworkId, size: line.item.size, quantity: line.item.quantity,
       product: line.quote?.meta?.productName || '', options: line.quote?.meta?.options || [], shippingMethod: line.quote?.meta?.shippingMethodName || '',
       totalUsd: line.quote?.totalUsd ?? null, artwork: line.asset ? { key: line.asset.key, width: line.asset.width, height: line.asset.height, ratio: line.asset.ratio } : null,

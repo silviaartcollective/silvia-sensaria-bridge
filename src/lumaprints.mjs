@@ -191,6 +191,20 @@ export async function checkLumaprintsImage({ subcategoryId, width, height, optio
   return { checked: false, reason: `Lumaprints image check answered HTTP ${response.status}` + (body?.message ? ': ' + String(body.message).slice(0, 200) : '') };
 }
 
+// Shipping for the whole order to the buyer's real address (the quotes use a
+// sample address in the country): Lumaprints' methods and any message, such as
+// an address carriers cannot reach.
+export async function getLumaprintsOrderShipping({ recipient, items = [], fetchImpl } = {}) {
+  try {
+    return await lumaprintsRequest('/pricing/shipping', { method: 'POST', retry: true, fetchImpl,
+      body: { recipient, orderItems: items.map(item => ({ subcategoryId: Number(item.subcategoryId), quantity: Number(item.quantity || 1),
+        width: Number(item.width), height: Number(item.height), orderItemOptions: (item.orderItemOptions || []).map(Number) })) } });
+  } catch (error) {
+    if (error?.status === 406) return { message: 'No shipping method available for this address and products.', shippingMethods: [] };
+    throw error;
+  }
+}
+
 export function lumaprintsOrderItem({ externalItemId, subcategoryId, width, height, optionIds = [], fileUrl, quantity = 1 }) {
   return { externalItemId: String(externalItemId || ''), subcategoryId: Number(subcategoryId), quantity: Number(quantity) || 1,
     width: Number(width), height: Number(height), file: { imageUrl: String(fileUrl) },
