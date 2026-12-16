@@ -4676,12 +4676,12 @@ const server = http.createServer(async (req, res) => {
       // Lumaprints (lumaprints-order-submission.mjs): each item's product and price
       // looked up live, the artwork as this app's expiring link, sent once.
       if(action==='lumaprints-preview'){
-        const preview=await previewLumaprintsOrder(id,{shopId,latestReceipt:latest,deps:{...printShrimpDeps,supplierCopy:supplierArtworkCopy}});
+        const preview=await previewLumaprintsOrder(id,{shopId,latestReceipt:latest,deps:{...printShrimpDeps,supplierCopy:(asset,item)=>supplierArtworkCopy(asset,item,{sizeCrop:printShrimpSizeCrop})}});
         delete preview._payload;
         return sendJson(res,200,{ok:true,preview});
       }
       if(action==='lumaprints-submit')
-        return sendJson(res,200,{ok:true,submission:await submitLumaprintsOrderForReceipt(id,await readJsonBody(req),{shopId,latestReceipt:latest,deps:{...printShrimpDeps,supplierCopy:supplierArtworkCopy}})});
+        return sendJson(res,200,{ok:true,submission:await submitLumaprintsOrderForReceipt(id,await readJsonBody(req),{shopId,latestReceipt:latest,deps:{...printShrimpDeps,supplierCopy:(asset,item)=>supplierArtworkCopy(asset,item,{sizeCrop:printShrimpSizeCrop})}})});
       if(action==='printshrimp-submit')
         return sendJson(res,200,{ok:true,submission:await submitPrintShrimpOrder(id,await readJsonBody(req),{shopId,latestReceipt:latest,deps:printShrimpDeps})});
       if(action==='artelo-preview'){

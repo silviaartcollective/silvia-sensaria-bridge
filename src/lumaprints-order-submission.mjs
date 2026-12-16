@@ -123,7 +123,7 @@ export async function previewLumaprintsOrder(receiptId, { shopId, latestReceipt 
       asset = await d.resolveAsset({ artworkId: item.artworkId, size: item.size });
       if (!(await d.artworkExists(asset.key))) blockers.push('The production artwork is missing from R2' + label + '.');
       // Lumaprints misreads very large files: it gets a smaller copy of the same shape.
-      if (d.supplierCopy) asset = await d.supplierCopy(asset);
+      if (d.supplierCopy) asset = await d.supplierCopy(asset, item);
       if (d.publicArtworkUrl) asset = { ...asset, url: d.publicArtworkUrl(asset.key) };
       if (!asset.url) blockers.push('The production artwork has no download link' + label + '.');
     } catch (error) { blockers.push(error.message + label); }
