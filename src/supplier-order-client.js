@@ -72,7 +72,7 @@ function lumaprintsPreviewText(p){
  return [
   ...(p.items||[]).map((i,n)=>line('Item '+(n+1),(i.quantity>1?i.quantity+' × ':'')+i.artworkId+' '+i.size+' · '+(i.product||'no Lumaprints product')+
    (i.options?.length?' ('+i.options.join(', ')+')':'')+(i.printedAs?' · printed '+i.printedAs:'')+(i.totalUsd!=null?' · '+money(i.totalUsd):'')+
-   (i.artwork?'\n    artwork '+i.artwork.key+' ('+i.artwork.width+'×'+i.artwork.height+')':''))),
+   (i.artwork?'\n    artwork '+i.artwork.key+' ('+i.artwork.width+'×'+i.artwork.height+')':'')+(i.imageCheck?'\n    Lumaprints image check: '+i.imageCheck:''))),
   line('Lumaprints order reference',p.reference),
   line('Ship to',[[r.firstName,r.lastName].filter(Boolean).join(' '),r.addressLine1,r.addressLine2,r.city,r.state,r.zipCode,r.country].filter(Boolean).join(', ')),
   line('Lumaprints price',money(c.lumaprintsQuoteUsd)+(c.approvedQuoteUsd!=null?' (approved '+money(c.approvedQuoteUsd)+')':'')+' · product + shipping as quoted live'),

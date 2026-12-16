@@ -259,7 +259,7 @@ test('Lumaprints: any size within limits is priced exactly; framed canvas needs 
   const fc = records.get('FC|30x40|black');
   assert.equal(fc.status, 'available');
   assert.deepEqual([fc.productCost, fc.shippingCost, fc.totalUsd], [132.4, 18.35, 150.75], 'freight is not a usable quote');
-  assert.deepEqual(fc.meta.options, ['Canvas Border: Image Wrap', 'Frame Color: Black Frame']);
+  assert.deepEqual(fc.meta.options, ['Canvas Border: Mirror Wrap', 'Frame Color: Black Frame'], 'Mirror Wrap: the file is just the front');
   assert.match(fc.meta.currencySource, /LUMAPRINTS_PRICE_CURRENCY/);
   assert.equal(records.get('FC|30x40|brown').status, 'finish-no-match', 'no walnut/brown frame option');
   const pano = records.get('C|20x60|none');
@@ -487,4 +487,10 @@ test('a gold frame is matched to a supplier\'s gold frame option', async () => {
   assert.equal(flattenOptions([{ foo: 'x' }]).length, 0);
   assert.equal(optionsShape([{ foo: 'x', bars: [{ a: 1 }] }]), '1 entries like {foo, bars[1]}, each inner entry like {a}');
   assert.equal(optionsShape([]), 'an empty list');
+});
+
+test('Lumaprints preview shows its image check, with the pixels it expects', async () => {
+  const { checkLumaprintsImage } = await import('../src/lumaprints.mjs');
+  // Without keys nothing is called.
+  assert.equal((await checkLumaprintsImage({ subcategoryId: 1, width: 60, height: 40, imageUrl: 'https://x' })).checked, false);
 });

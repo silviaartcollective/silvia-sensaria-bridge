@@ -17,7 +17,7 @@ import { readOrder, saveReview, validReceiptId } from './custom-order-store.mjs'
 import { eligibleRegularReceipt } from './regular-order-routing.mjs';
 import { resolveProviderArtworkAsset } from './fulfillment-assets.mjs';
 import { artworkObjectExists } from './r2.mjs';
-import { submitLumaprintsOrder, findLumaprintsOrderByExternalId, lumaprintsOrderItem } from './lumaprints.mjs';
+import { submitLumaprintsOrder, findLumaprintsOrderByExternalId, lumaprintsOrderItem, checkLumaprintsImage } from './lumaprints.mjs';
 import { scanLumaprintsComparisonRows } from './lumaprints-comparison.mjs';
 import { ledgerStore, transition, blockedBy } from './supplier-order-ledger.mjs';
 import { iossNote } from './ioss.mjs';
@@ -80,7 +80,7 @@ async function quoteItem(item, countryCode) {
 
 function defaultDeps() {
   return { readOrder, saveReview, resolveAsset: resolveProviderArtworkAsset, artworkExists: artworkObjectExists,
-    quoteItem, submitOrder: submitLumaprintsOrder, findOrder: findLumaprintsOrderByExternalId, publicArtworkUrl: null,
+    quoteItem, checkImage: checkLumaprintsImage, submitOrder: submitLumaprintsOrder, findOrder: findLumaprintsOrderByExternalId, publicArtworkUrl: null,
     ledger: ledgerStore(), trackingRecord: async () => null, env: process.env, now: () => new Date() };
 }
 
@@ -138,6 +138,22 @@ export async function previewLumaprintsOrder(receiptId, { shopId, latestReceipt 
       fileUrl: asset?.url || '', quantity: item.quantity }) : null });
   }
   if (eligible && !items.length) blockers.push('This receipt has no items to order.');
+  // Lumaprints' own check of each file against the ordered size and options,
+  // so a file it would refuse shows here, with the pixels it expects.
+  if (!blockers.length) for (const [index, line] of lines.entries()) {
+    if (!line.payload || !line.asset?.url) continue;
+    const label = several ? ` (${line.item.artworkId} ${line.item.size})` : '';
+    try {
+      const check = await d.checkImage({ subcategoryId: line.payload.subcategoryId, width: line.payload.width, height: line.payload.height,
+        optionIds: line.payload.orderItemOptions || [], imageUrl: line.asset.url });
+      if (check?.checked && !check.ok) {
+        const b = check.body || {};
+        blockers.push('Lumaprints says the artwork does not fit' + label + ': ' + (b.message || 'wrong size') +
+          (b.expectedWidth ? ` It expects ${b.expectedWidth}×${b.expectedHeight} px; the file is ${b.actualImageWidth}×${b.actualImageHeight} px.` : ''));
+      }
+      lines[index].imageCheck = check?.checked ? (check.ok ? 'passed' : 'failed') : 'not run' + (check?.reason ? ' (' + check.reason + ')' : '');
+    } catch (error) { lines[index].imageCheck = 'not run (' + (error?.message || error) + ')'; }
+  }
   const reference = lumaprintsReference(items[0]?.artworkId || plan?.artworkId, id);
   const payload = lines.length && lines.every(line => line.payload) ? { externalId: reference, recipient, items: lines.map(line => line.payload) } : null;
   // Lumaprints' price for this order: each item's product and shipping as quoted.
@@ -153,7 +169,7 @@ export async function previewLumaprintsOrder(receiptId, { shopId, latestReceipt 
     recipient, items: lines.map(line => ({ artworkId: line.item.artworkId, size: line.item.size, quantity: line.item.quantity,
       product: line.quote?.meta?.productName || '', options: line.quote?.meta?.options || [], shippingMethod: line.quote?.meta?.shippingMethodName || '',
       totalUsd: line.quote?.totalUsd ?? null, artwork: line.asset ? { key: line.asset.key, width: line.asset.width, height: line.asset.height, ratio: line.asset.ratio } : null,
-      printedAs: line.payload ? line.payload.width + 'x' + line.payload.height : '' })),
+      printedAs: line.payload ? line.payload.width + 'x' + line.payload.height : '', imageCheck: line.imageCheck || '' })),
     expectedCost: { lumaprintsQuoteUsd: totalUsd ? Math.round(totalUsd * 100) / 100 : null, approvedQuoteUsd: approved ? plan.quotedTotalUsd : null },
     submission: ledger, confirmation: lumaprintsConfirmation(id), _payload: payload };
 }

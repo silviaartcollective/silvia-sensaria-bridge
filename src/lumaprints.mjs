@@ -174,6 +174,23 @@ export async function submitLumaprintsOrder({ externalId, recipient, items, ship
   return { duplicate: false, order };
 }
 
+// Lumaprints' own image check (POST /images/checkImageConfig): whether the file
+// fits the ordered size and options. 406 carries the pixels it expected.
+export async function checkLumaprintsImage({ subcategoryId, width, height, optionIds = [], imageUrl, fetchImpl = fetch, timeoutMs = 60000 } = {}) {
+  if (!key() || !secret()) return { checked: false, reason: 'Lumaprints is not configured.' };
+  const response = await fetchImpl(base() + '/images/checkImageConfig', {
+    method: 'POST', signal: AbortSignal.timeout(timeoutMs),
+    headers: { Authorization: 'Basic ' + Buffer.from(`${key()}:${secret()}`).toString('base64'), 'content-type': 'application/json' },
+    body: JSON.stringify({ subcategoryId: Number(subcategoryId), printWidth: Number(width), printHeight: Number(height),
+      imageUrl: String(imageUrl), orderItemOptions: optionIds.map(Number) })
+  });
+  let body = null;
+  try { body = await response.json(); } catch {}
+  if (response.ok) return { checked: true, ok: true, body };
+  if (response.status === 406) return { checked: true, ok: false, body };
+  return { checked: false, reason: `Lumaprints image check answered HTTP ${response.status}` + (body?.message ? ': ' + String(body.message).slice(0, 200) : '') };
+}
+
 export function lumaprintsOrderItem({ externalItemId, subcategoryId, width, height, optionIds = [], fileUrl, quantity = 1 }) {
   return { externalItemId: String(externalItemId || ''), subcategoryId: Number(subcategoryId), quantity: Number(quantity) || 1,
     width: Number(width), height: Number(height), file: { imageUrl: String(fileUrl) },
