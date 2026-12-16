@@ -140,7 +140,10 @@ export function lumaprintsShippingMethods(payload) {
     cost: amount(m?.cost ?? m?.price ?? m?.rate ?? m?.amount ?? m?.shippingCost ?? m?.shippingTotal ?? m?.total),
     status: String(m?.status || m?.message || ''), carrier: String(m?.carrier || ''),
     minDays: amount(m?.minDays ?? m?.minDeliveryDays), maxDays: amount(m?.maxDays ?? m?.maxDeliveryDays ?? m?.estimatedDays) }))
-    .filter(m => m.cost != null && m.cost >= 0 && !/freight|incorrect|error|unavailable|not available/i.test(m.status))
+    // Freight is listed at 0: Lumaprints quotes it separately and it means the
+    // parcel is too large for regular carriers. It is never a usable method.
+    .filter(m => m.cost != null && m.cost >= 0 && !/freight|incorrect|error|unavailable|not available/i.test(m.status) &&
+      !/freight/i.test(m.name + ' ' + m.carrier))
     .sort((a, b) => a.cost - b.cost);
 }
 

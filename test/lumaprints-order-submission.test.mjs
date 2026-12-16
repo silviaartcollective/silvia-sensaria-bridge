@@ -110,3 +110,15 @@ test('the order ships with the cheapest method Lumaprints offers for the real ad
   const blocked = await previewLumaprintsOrder(RECEIPT, { shopId: 77, deps: noCarrier.deps });
   assert.ok(blocked.blockers.some(b => /no shipping to this address.*temporarily unavailable/.test(b)));
 });
+
+test('freight (listed at $0, too large for regular carriers) is never chosen', async () => {
+  const w = world();
+  w.deps.orderShipping = async () => ({ message: 'The package is too large to ship via regular shipping method. Please contact customer service for freight quotation.',
+    shippingMethods: [{ carrier: 'Freight', method: 'freight', cost: 0 }] });
+  const preview = await previewLumaprintsOrder(RECEIPT, { shopId: 77, deps: w.deps });
+  assert.equal(preview.shipping, null);
+  assert.ok(preview.blockers.some(b => /no shipping to this address.*too large/.test(b)));
+  const mixed = world();
+  mixed.deps.orderShipping = async () => ({ shippingMethods: [{ carrier: 'Freight', method: 'freight', cost: 0 }, { carrier: 'FedEx/UPS/GLS', method: 'ground', cost: 30 }] });
+  assert.equal((await previewLumaprintsOrder(RECEIPT, { shopId: 77, deps: mixed.deps })).shipping.method, 'ground');
+});
