@@ -209,7 +209,7 @@ function mount(root,{receipt,report:pageReport}){
   const body=cancelled?{outcome:'cancelled',confirm:el('move-confirm').value.trim(),moveTo:to}:{outcome:'reassign',provider:to,confirm:el('move-confirm').value.trim()};
   const d=await api(path(id,'submission-resolve'),body);
   moveRecord=d.submission;el('move-confirm').value='';
-  report('This order is now assigned to '+d.submission.provider+'. Order it there, then link the supplier order in Order Tracking.');
+  report('This order is now assigned to '+d.submission.provider+'.'+(d.trackingLink?.released?' Its Order Tracking link to '+d.trackingLink.supplier+' order '+d.trackingLink.supplierOrderId+' was removed.':d.trackingLink?.reason?' '+d.trackingLink.reason:'')+' Order it there, then link the supplier order in Order Tracking.');
  }));
  const reset=()=>{el('status').textContent='';moveRecord=undefined;if(el('move-to'))el('move-to').value='';if(el('move-confirm')){el('move-confirm').value='';el('move-confirm').placeholder='';}el('out').hidden=true;el('out').textContent='';el('submit-box').hidden=true;el('dashboard').checked=false;el('confirm').value='';};
  const showArtelo=on=>{for(const b of root.querySelectorAll('[data-artelo]'))b.hidden=!on;if(!on)el('submit-box').hidden=true;};

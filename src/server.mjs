@@ -44,7 +44,7 @@ import { decorateAdminHtml, withAdminTheme } from './admin-sidebar.mjs';
 import { renderTrackingPage } from './tracking-page.mjs';
 import {beginGmailAuthorization,finishGmailAuthorization,gmailConnectionStatus,disconnectGmail,gmailOAuthConfigured} from './gmail-oauth.mjs';
 import {scanSensariaGmail,gmailTrackingStatus,saveGmailTrackingSettings} from './sensaria-gmail-tracking.mjs';
-import { listTrackingRecords, linkTrackingOrder, checkSupplierTracking, checkEtsyShipmentStatus, sensariaCandidates, stageShipment, sendStagedShipmentToEtsy, readTrackingRecord } from './order-tracking.mjs';
+import { listTrackingRecords, linkTrackingOrder, checkSupplierTracking, checkEtsyShipmentStatus, sensariaCandidates, stageShipment, sendStagedShipmentToEtsy, readTrackingRecord, releaseTrackingLink } from './order-tracking.mjs';
 import { diagnoseOrder, previewArteloOrder, submitArteloOrder, verifyArteloSubmission, resolveSubmission, otherSupplierHolds,
   autoSubmitArteloOrder, syncAutoSubmitActivation, submissionSettings } from './artelo-order-submission.mjs';
 import { ledgerStore, transition } from './supplier-order-ledger.mjs';
@@ -4658,7 +4658,13 @@ const server = http.createServer(async (req, res) => {
       if(action==='artelo-verify')return sendJson(res,200,{ok:true,...await verifyArteloSubmission(id)});
       if(action==='printshrimp-verify')return sendJson(res,200,{ok:true,...await verifyPrintShrimpSubmission(id)});
       if(action==='lumaprints-verify')return sendJson(res,200,{ok:true,...await verifyLumaprintsSubmission(id)});
-      if(action==='submission-resolve')return sendJson(res,200,{ok:true,submission:await resolveSubmission(id,await readJsonBody(req))});
+      if(action==='submission-resolve'){
+        const submission=await resolveSubmission(id,await readJsonBody(req));
+        // Moved to another supplier: an Order Tracking link to the old supplier's
+        // order (with no shipments) no longer decides the order's supplier.
+        const trackingLink=submission?.state==='prepared'?await releaseTrackingLink(id,submission.provider).catch(error=>({released:false,reason:String(error?.message||error)})):null;
+        return sendJson(res,200,{ok:true,submission,trackingLink});
+      }
       // The live Etsy receipt: payment, shipping state and address as of now.
       const latest=await getShopReceipt({shopId,receiptId:id,keystring:session.keystring,
         sharedSecret:session.sharedSecret,accessToken:session.accessToken});
