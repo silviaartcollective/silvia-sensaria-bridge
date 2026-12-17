@@ -4873,7 +4873,9 @@ const server = http.createServer(async (req, res) => {
           latest.transactions=await receiptTransactions(session,id);
         stage('Verifying Sensaria recommendation and artwork source');
         const order=await readOrder(id);
-        const {plan}=validateSensariaCsvOrder(order,latest,shopId);
+        // An order moved to Sensaria (its submission record) takes the CSV too.
+        const assigned=await ledgerStore().read(id).catch(()=>null);
+        const {plan}=validateSensariaCsvOrder(order,latest,shopId,{assignedTo:assigned?.state==='prepared'?assigned.provider:''});
         // Every item's crop, as approved (one row per item in the CSV).
         const items=planItems(plan);
         for(const item of items){
