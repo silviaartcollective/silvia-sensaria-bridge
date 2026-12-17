@@ -62,7 +62,8 @@ export async function listTrackingRecords(session) {
       try { const doc=await getJsonObject(k); return String(doc.shopId)===String(session.shop.shop_id) ? doc : null; }
       catch { return null; }
     }));
-    records.push(...group.filter(Boolean));
+    // A released link (the order moved to another supplier) is not listed.
+    records.push(...group.filter(doc => doc && doc.supplier));
   }
   return { records, count:records.length, truncated:keys.length>300 };
 }
@@ -86,13 +87,27 @@ export function receiptShipments(receipt) {
     shippedAt:entry.shipment_notification_timestamp || entry.shipped_timestamp || null
   })).filter(s=>s.trackingNumber);
 }
+// An order moved to another supplier: a link to the old supplier's order that
+// has no shipments yet is released (kept in previousLinks), so the order shows
+// and is tracked under its new supplier. A link with shipments is kept.
+export async function releaseTrackingLink(id, newSupplier, { read = readTrackingRecord, put = putJsonObject, now = () => new Date() } = {}) {
+  const old = await read(id);
+  const to = text(newSupplier).toLowerCase();
+  if (!old?.supplier || old.supplier === to) return { released: false };
+  if (old.shipments?.length) return { released: false, reason: 'The ' + old.supplier + ' link already has shipments; it is kept.' };
+  const at = now().toISOString();
+  await put(key(id), { ...old, supplier: '', supplierOrderId: '', updatedAt: at,
+    previousLinks: [...(old.previousLinks || []), { supplier: old.supplier, supplierOrderId: old.supplierOrderId, releasedAt: at, movedTo: to }].slice(-10) });
+  return { released: true, supplier: old.supplier, supplierOrderId: old.supplierOrderId };
+}
+
 export async function linkTrackingOrder(session, input) {
   const id = receiptId(input.receiptId);
   const supplier = validSupplier(input.supplier);
   const supplierOrderId = orderId(input.supplierOrderId);
   const old = await readTrackingRecord(id);
   if (old && String(old.shopId)!==String(session.shop.shop_id)) throw new Error('Shop mismatch.');
-  if (old && (old.supplier !== supplier || old.supplierOrderId !== supplierOrderId) &&
+  if (old?.supplier && (old.supplier !== supplier || old.supplierOrderId !== supplierOrderId) &&
       !Boolean(input.confirmReplace)) throw new Error('Supplier link already exists. Confirm replacing it explicitly.');
   if (old?.shipments?.length && (old.supplier !== supplier || old.supplierOrderId !== supplierOrderId))
     throw new Error('This order already has staged shipments. Resolve them before changing its supplier link.');
