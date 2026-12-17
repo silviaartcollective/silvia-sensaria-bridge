@@ -71,3 +71,9 @@ test('Orders UI displays the new supplier emphasis and CSV download control',()=
  assert.match(html,/id="sensaria-csv"/);
  assert.match(html,/Download Sensaria CSV/);
 });
+test('an order moved to Sensaria takes the CSV though its recommendation named another supplier',()=>{
+ const {order,receipt}=orderFor('lumaprints');
+ assert.throws(()=>validateSensariaCsvOrder(order,receipt,123),/active Sensaria supplier recommendation/);
+ assert.equal(validateSensariaCsvOrder(order,receipt,123,{assignedTo:'sensaria'}).parsed.size,'40x60');
+ assert.throws(()=>validateSensariaCsvOrder(order,receipt,123,{assignedTo:'artelo'}),/active Sensaria supplier recommendation/);
+});

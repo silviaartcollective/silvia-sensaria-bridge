@@ -1,11 +1,15 @@
 import {parseFulfillmentSku,shippingAddressDigest,quoteSignature,planItems} from './regular-order-routing.mjs';
 
-export function validateSensariaCsvOrder(order,receipt,shopId) {
+// assignedTo: the supplier the order was moved to ("Move this order to another
+// supplier"): an order moved to Sensaria uses its prepared recommendation's
+// items, address and crops, whichever supplier that recommendation named.
+export function validateSensariaCsvOrder(order,receipt,shopId,{assignedTo=''}={}) {
   const review=order?.review||{};
   const plan=review.regularPlan;
+  const forSensaria=String(plan?.supplier||'').toLowerCase()==='sensaria'||String(assignedTo).toLowerCase()==='sensaria';
   if(String(review.classification||'')!=='regular' ||
      !['awaiting_supplier_approval','approved_for_manual_order'].includes(String(review.status||'')) ||
-     !plan || String(plan.supplier||'').toLowerCase()!=='sensaria') {
+     !plan || !forSensaria) {
     throw new Error('An active Sensaria supplier recommendation is required before downloading its CSV.');
   }
   if(plan.signature!==quoteSignature(plan))
