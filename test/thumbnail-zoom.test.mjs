@@ -43,8 +43,11 @@ test('0 turns it off; the amount comes from THUMBNAIL_ZOOM_PERCENT (default 15, 
 
 test('only the photo that ends up first is zoomed: the first mockup in the final order, a preset only when arranged first, photo 1 of a replacement', () => {
   const server = readFileSync(new URL('../src/server.mjs', import.meta.url), 'utf8');
-  assert.match(server, /zoom:placeOf\('key:'\+item\.key\)===0,/);
-  assert.match(server, /zoom:\(manifest\.etsyPhotoOrder\?\.tiles\|\|\[\]\)\[0\]==='key:'\+item\.key,/);
+  // Only for a draft that asked for it (Daily Listings always; Product Creator by its setting).
+  assert.match(server, /zoom:\(fresh\?\.firstPhotoZoom\?\?manifest\.firstPhotoZoom\)===true&&placeOf\('key:'\+item\.key\)===0,/);
+  assert.match(server, /zoom:manifest\.firstPhotoZoom===true&&\(manifest\.etsyPhotoOrder\?\.tiles\|\|\[\]\)\[0\]==='key:'\+item\.key,/);
+  assert.match(server, /manifest\.firstPhotoZoom=body\.first_photo_zoom===true;/);
+  assert.match(server, /first_photo_zoom:true\}/);
   assert.match(server, /if\(rank===1\)object=\{\.\.\.object,body:await zoomForThumbnail\(object\.body\)/);
   assert.match(server, /if\(photo\.zoom\)object=\{\.\.\.object,body:await zoomForThumbnail\(object\.body\)/);
 });

@@ -251,6 +251,7 @@ const inflightDraftSetups = new Set();
 
 // Preserve independently uploaded JPG/PNG mockups when the Etsy draft is
 // configuring: never save its earlier, stale snapshot over the R2 manifest.
+const PRODUCT_CREATOR_SETTINGS_KEY='settings/product-creator.json';
 async function persistDraftManifestFields(manifest, fields) {
   return updateArtworkManifest(manifest.artworkId, current => {
     for (const field of fields) current[field] = manifest[field];
@@ -1139,8 +1140,8 @@ function batchDeps(){
       if(!batchDefaultsCache.value||Date.now()-batchDefaultsCache.at>10*60*1000)
         batchDefaultsCache={at:Date.now(),value:await batchShopDefaults(await getEtsySession())};
       const {preset,templates}=batchDefaultsCache.value;
-      const body=batchDraftBody({artworkId:item.artworkId,layout:item.orientation,seo:item.seo,
-        preset,template:templates[item.orientation]||{}});
+      const body={...batchDraftBody({artworkId:item.artworkId,layout:item.orientation,seo:item.seo,
+        preset,template:templates[item.orientation]||{}}),first_photo_zoom:true};
       if(!body.shipping_profile_id||!body.readiness_state_id)
         throw Error('Choose the shipping and processing profiles in Listings → Templates → '+LAYOUT_NAMES[item.orientation]+
           ' (the shop has no listing to take them from), then try again.');
@@ -2367,7 +2368,8 @@ async function uploadPreparedMediaToEtsy({ session, listingId, manifest, plan })
     }
     photos.push({index,item,rank,
       // A preset photo is the thumbnail only when the chosen order puts it first.
-      zoom:(manifest.etsyPhotoOrder?.tiles||[])[0]==='key:'+item.key,
+      // Only when the draft asked for it (Daily Listings; Product Creator's setting).
+      zoom:manifest.firstPhotoZoom===true&&(manifest.etsyPhotoOrder?.tiles||[])[0]==='key:'+item.key,
       filename:String(item.originalFilename||item.key.split('/').pop()||'listing-image.jpg'),
       read:async()=>{
         const object=plan.objectByKey.get(item.key)||await getArtworkObject(item.key);
@@ -3260,7 +3262,7 @@ async function syncGeneratedMockupsForArtwork({artworkId,jobId,templateIds=[],in
       const uploadedReceipts=[];
       const {parallel}=await uploadPhotosToListing({session,listingId,altText:fresh.title||'',
         photos:pendingSelected.map(item=>({item,filename:item.originalFilename,rank:()=>rankFor(item),
-          zoom:placeOf('key:'+item.key)===0,
+          zoom:(fresh?.firstPhotoZoom??manifest.firstPhotoZoom)===true&&placeOf('key:'+item.key)===0,
           read:()=>etsyReadyImage(item.key,{etsyKey:item.etsyKey||''})})),
         onUploaded:async(photo,listingImageId)=>{
           uploaded++;
@@ -3619,7 +3621,10 @@ async function createEtsyDraft(body) {
       // A retry reuses manifest.etsyDraftListingId instead of duplicating Etsy listings.
       manifest.etsyDraftSetup={status:'running',listingId:draft.listing_id,
         startedAt:new Date().toISOString(),message:'Applying variants, attributes and listing media'};
-      await persistDraftManifestFields(manifest,['etsyDraftSetup']);
+      // The first photo (Etsy's thumbnail) is zoomed only when asked: always for
+      // Daily Listings, by the Product Creator setting otherwise.
+      manifest.firstPhotoZoom=body.first_photo_zoom===true;
+      await persistDraftManifestFields(manifest,['etsyDraftSetup','firstPhotoZoom']);
       const setupId=body.artwork_id;
       inflightDraftSetups.add(setupId);
       void (async()=>{
@@ -7236,6 +7241,20 @@ const server = http.createServer(async (req, res) => {
         masterExists,listingId:manifest.etsyDraftListingId||null,
         setup:stored?{...stored,status}: {status},state:status});
     }catch(error){return sendJson(res,500,{ok:false,error:error.message})}
+  }
+
+  // Product Creator settings: whether a new draft's first photo is zoomed.
+  if (url.pathname === '/api/settings/product-creator' && (req.method === 'GET' || req.method === 'POST')) {
+    if (!requireAdminApi(req, res)) return;
+    try {
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req);
+        await putJsonObject(PRODUCT_CREATOR_SETTINGS_KEY, { zoomFirstPhoto: body.zoomFirstPhoto === true, updatedAt: new Date().toISOString() });
+      }
+      let stored = null;
+      try { stored = await getJsonObject(PRODUCT_CREATOR_SETTINGS_KEY); } catch (error) { if (!isMissingR2Object(error)) throw error; }
+      return sendJson(res, 200, { ok: true, zoomFirstPhoto: stored?.zoomFirstPhoto === true });
+    } catch (error) { return sendJson(res, 500, { ok: false, error: String(error.message || error) }); }
   }
 
   if (req.method === 'POST' && url.pathname === '/etsy/drafts') {
