@@ -4,6 +4,7 @@ import {readOrder,saveReview,paidReceipt,validReceiptId} from './custom-order-st
 import {lookupCustomSize} from './custom-size-lookup.mjs';
 import {resolveProviderArtworkAsset} from './fulfillment-assets.mjs';
 import {artworkObjectExists} from './r2.mjs';
+import {withConfirmedSkus} from './old-order-sku.mjs';
 
 const PREFIX='SAC';
 // Catalog is authoritative, including newly mapped sizes outside the old SKU list.
@@ -48,7 +49,8 @@ export function parseFulfillmentSku(sku){
   return {sku:value,artworkId,productCode,size,width,height,frame:finishCode?FRAME[finishCode]:'',finishCode:finishCode||'NONE'};
 }
 export function eligibleRegularReceipt(order,expectedShopId) {
-  const receipt=order?.staged?.receipt||{};
+  // Lines of an old Gelato order carry the SKU confirmed for them.
+  const receipt=withConfirmedSkus(order?.staged?.receipt||{},order?.review);
   if(receipt.was_paid!==true&&receipt.is_paid!==true)throw new Error('Etsy must explicitly confirm this receipt was paid.');
   if(!paidReceipt(receipt,order?.staged?.source)||receipt.is_canceled||receipt.was_canceled||receipt.is_cancelled)
     throw new Error('Canceled or unpaid receipts cannot enter fulfillment.');
