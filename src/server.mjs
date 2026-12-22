@@ -1,7 +1,8 @@
 import { describeError } from './error-text.mjs';
 import { createEtsyTokenStore } from './etsy-token-store.mjs';
 import { scanFirstPhotos, cropFirstPhotos, stopFirstPhotoJob, firstPhotoJobRunning, zoomedSinceSeconds } from './first-photo-crop.mjs';
-import { createConverterMapUpdater } from './converter-map-store.mjs';
+import { createConverterMapUpdater, normalizeConverterMap } from './converter-map-store.mjs';
+import { createKeyedLock, CONVERSION_STAGES, ConversionCheckError, classifyConversionFailure, buildConverterBackup, backupHasOldVariants, restoreConverterBackup } from './converter-safety.mjs';
 import { supplierArtworkLink, isSupplierArtworkPath, verifySupplierArtworkPath } from './supplier-artwork-link.mjs';
 import { supplierArtworkCopy } from './supplier-artwork-copy.mjs';
 import { planAddSize, addSizeToInventory } from './listing-add-size.mjs';
@@ -82,7 +83,7 @@ import {originalEtsyCreationTimestamp,sortConverterListingsOldestFirst} from './
 import { listingSeoPreservation, describeEtsyDescriptionDifference, sameEtsyDescription } from './converter-description.mjs';
 import { hasAuthorizedConverterLink, linkedListingArtwork, unlinkedListingReason } from './listing-converter-link.mjs';
 import {
- enqueueConversion,getConversionJob,getConversionQueueSummary,claimNextConversion,
+ enqueueConversion,failConversionAttempt,getConversionJob,getConversionQueueSummary,claimNextConversion,
  updateConversionJob,cancelConversion
 } from './listing-conversion-queue.mjs';
 import {
@@ -213,6 +214,7 @@ import {
   getShopReturnPolicies,
   getShopProductionPartners,
   updateListingProperty,
+  deleteListingProperty,
   getPropertiesByTaxonomyId,
   getListingInventory,
   getListingProperties,
@@ -476,24 +478,16 @@ async function buildExistingPriceSyncPreview(session) {
 
 const LISTING_CONVERTER_MAP_KEY = 'migrations/gelato-to-silvia-map-v1.json';
 
+// Only a map that was never saved counts as empty; a failed read is an error.
+const readListingConverterMap=async()=>{try{return await getJsonObject(LISTING_CONVERTER_MAP_KEY)}catch(error){if(isMissingR2Object(error))return null;throw error}};
 async function loadListingConverterMap() {
-  try {
-    if (!(await artworkObjectExists(LISTING_CONVERTER_MAP_KEY))) {
-      return { version: 1, listings: {} };
-    }
-    const value = await getJsonObject(LISTING_CONVERTER_MAP_KEY);
-    return {
-      version: 1,
-      ...value,
-      listings: value?.listings && typeof value.listings === 'object' ? value.listings : {}
-    };
-  } catch {
-    return { version: 1, listings: {} };
-  }
+  return normalizeConverterMap(await readListingConverterMap());
 }
+// One reservation at a time per listing: two quick clicks get the same artwork ID.
+const converterListingLock=createKeyedLock();
 
 const updateListingConverterMap=createConverterMapUpdater({
-  read:async()=>{try{return await getJsonObject(LISTING_CONVERTER_MAP_KEY)}catch(error){if(isMissingR2Object(error))return null;throw error}},
+  read:readListingConverterMap,
   save:map=>saveListingConverterMap(map)
 });
 
@@ -629,7 +623,9 @@ async function converterListingRows(session) {
    conversionStatus:mapping?.status||'not-linked',
    convertedAt:mapping?.convertedAt||null,
    lastReconvertedAt:mapping?.lastReconvertedAt||null,
-   reconversionCount:Math.max(0,Number(mapping?.reconversionCount)||0)
+   reconversionCount:Math.max(0,Number(mapping?.reconversionCount)||0),
+   // A conversion that stopped after it began changing Etsy: its backup can go back.
+   restorable:mapping?.etsyBackup?.state==='writing'&&mapping.etsyBackup.complete!==false
   };
  });
  return { listings: sortConverterListingsOldestFirst(rows), converterMap };
@@ -2737,6 +2733,55 @@ async function ensureConverterListingSeo(session,listingId,expectedDescription,o
    ' The original description remains saved in the converter recovery record.');
 }
 
+// Before the first change to a listing: everything the conversion replaces, saved
+// in R2 and read back. A retry keeps the first backup, taken before any change.
+async function ensureConverterBackup({session,listingId,artworkId,reconvert,listing,inventory}){
+  const entry=(await loadListingConverterMap()).listings[String(listingId)];
+  if(entry?.etsyBackup?.state==='writing'){
+    try{const kept=await getJsonObject(entry.etsyBackup.key);if(kept?.inventory?.products?.length)return entry.etsyBackup;}
+    catch(error){if(!isMissingR2Object(error))throw error;}
+  }
+  const backup=buildConverterBackup({listingId,artworkId,reconvert,listing,inventory,
+    properties:await getListingProperties({shopId:session.shop.shop_id,listingId,keystring:session.keystring,
+      sharedSecret:session.sharedSecret,accessToken:session.accessToken})});
+  const key='migrations/converter-backups/'+listingId+'/'+backup.at.replace(/[:.]/g,'-')+'.json';
+  await putJsonObject(key,backup);
+  if((await getJsonObject(key))?.inventory?.products?.length!==backup.inventory.products.length)
+    throw Error('The backup of the Etsy listing could not be checked, so nothing was changed.');
+  const etsyBackup={key,at:backup.at,reconvert,state:'writing',complete:backupHasOldVariants(backup)};
+  await updateListingConverterMap(map=>{
+    const current=map.listings[String(listingId)];
+    if(!current||current.artworkId!==artworkId)throw Error('The listing-to-artwork link changed before the backup was saved. Nothing was changed on Etsy.');
+    map.listings[String(listingId)]={...current,etsyBackup};
+  });
+  return etsyBackup;
+}
+// Puts the backup of a conversion that stopped half way back on Etsy.
+async function performConverterRestore(body){
+  const listingId=Number(body.listingId),id=String(listingId),entry=(await loadListingConverterMap()).listings[id];
+  if(entry?.etsyBackup?.state==='restored')return {ok:true,restored:true,alreadyRestored:true};
+  if(entry?.etsyBackup?.state!=='writing')return conversionReply(409,{ok:false,error:'This listing has no unfinished conversion to restore.'});
+  if(entry.etsyBackup.complete===false)return conversionReply(409,{ok:false,
+    error:'An earlier app version had already changed this listing before backups existed, so its old variants are not saved. Retry the conversion instead.'});
+  const backup=await getJsonObject(entry.etsyBackup.key);
+  if(Number(backup?.listingId)!==listingId)return conversionReply(409,{ok:false,error:'The saved backup belongs to another listing. Nothing was changed.'});
+  const session=await getEtsySession({forceRefresh:true});
+  const auth={keystring:session.keystring,sharedSecret:session.sharedSecret,accessToken:session.accessToken},shopId=session.shop.shop_id;
+  body.onStage?.(CONVERSION_STAGES.restoring);
+  const result=await restoreConverterBackup(backup,{
+    updateListing:listing=>withEtsyListingRetry(()=>updateListing({shopId,listingId,listing,...auth})),
+    updateInventory:inventory=>withEtsyListingRetry(()=>updateListingInventory({listingId,inventory,...auth})),
+    getInventory:()=>getListingInventory({listingId,...auth}),
+    getProperties:()=>getListingProperties({shopId,listingId,...auth}),
+    setProperty:p=>withEtsyListingRetry(()=>updateListingProperty({shopId,listingId,propertyId:p.property_id,valueIds:p.value_ids,values:p.values,scaleId:p.scale_id,...auth})),
+    deleteProperty:p=>withEtsyListingRetry(()=>deleteListingProperty({shopId,listingId,propertyId:p.property_id,...auth}))
+  });
+  await updateListingConverterMap(map=>{
+    const current=map.listings[id];
+    map.listings[id]={...current,etsyBackup:{...current.etsyBackup,state:'restored',restoredAt:new Date().toISOString()}};
+  });
+  return {ok:true,...result};
+}
 async function performListingConversion(body){
       const listingId = Number(body.listingId);
       const artworkId = String(body.artworkId || '').trim().toUpperCase();
@@ -2808,7 +2853,8 @@ async function performListingConversion(body){
               reconversionHistory:[...historical,{at:when,artworkId,
                 enabledVariants:enabled.length,revision:body.revision,
                 masterKey:manifest.master.key}].slice(-10),
-              cropJobId:manifest.cropWorkerJobId
+              cropJobId:manifest.cropWorkerJobId,
+              ...(current.etsyBackup?{etsyBackup:{...current.etsyBackup,state:'done'}}:{})
             };
           });
           mapBefore.listings[String(listingId)]=latest.listings[String(listingId)]||prior;
@@ -2902,11 +2948,10 @@ async function performListingConversion(body){
       });
 
       const readinessStateId = Number(listing.readiness_state_id)
-        || readinessStateFromInventory(currentInventory)
-        || Number(mostCommonValue(listings, item => item.readiness_state_id));
+        || readinessStateFromInventory(currentInventory);
 
       if (!Number.isInteger(readinessStateId) || readinessStateId <= 0) {
-        throw new Error('Could not determine the Etsy readiness state for this listing.');
+        throw new Error('This listing has no processing profile on Etsy. Choose one for it on Etsy.');
       }
 
       const shipping = await cachedConverterShippingProfiles(session);
@@ -2916,6 +2961,20 @@ async function performListingConversion(body){
 
       // Apply Silvia's structural listing settings first, then replace the full
       // variation inventory. Existing SEO copy and existing listing media are preserved.
+      // Built before the first write, so a pricing or catalog error changes nothing.
+      const variantInventory = buildOwnSilviaInventory({
+        artworkId,
+        catalog: products,
+        readinessStateId,
+        defaultQuantity: 999,
+        // A staged reconversion has its own verified dimensions; the old
+        // manifest must stay active until Etsy confirms this new inventory.
+        orientation: listingLayoutForReconversion(manifest,reconvert?replacement.record:null)
+      });
+      body.onStage?.(CONVERSION_STAGES.backup);
+      await ensureConverterBackup({session,listingId,artworkId,reconvert,listing:originalListing,inventory:currentInventory});
+      body.onStage?.(CONVERSION_STAGES.updating);
+
       await withEtsyListingRetry(() => updateListing({
         shopId: session.shop.shop_id,
         listingId,
@@ -2934,16 +2993,6 @@ async function performListingConversion(body){
         accessToken: session.accessToken
       }));
 
-      const variantInventory = buildOwnSilviaInventory({
-        artworkId,
-        catalog: products,
-        readinessStateId,
-        defaultQuantity: 999,
-        // A staged reconversion has its own verified dimensions; the old
-        // manifest must stay active until Etsy confirms this new inventory.
-        orientation: listingLayoutForReconversion(manifest,reconvert?replacement.record:null)
-      });
-
       await withEtsyListingRetry(() => updateListingInventory({
         listingId,
         inventory: variantInventory,
@@ -2952,26 +3001,24 @@ async function performListingConversion(body){
         accessToken: session.accessToken
       }));
 
-      const verifiedInventory = await getListingInventory({
-        listingId,
-        keystring: session.keystring,
-        sharedSecret: session.sharedSecret,
-        accessToken: session.accessToken
-      });
-      const priceVerification = priceSyncPlanForInventory(verifiedInventory);
-      if (priceVerification.changed) {
-        throw new Error(
-          `Etsy still reports ${priceVerification.changes.length} Silvia variant price mismatch(es) after conversion.`
-        );
+      // Etsy can answer with the previous variants for a moment: read again before
+      // calling it wrong.
+      body.onStage?.(CONVERSION_STAGES.checking);
+      let problem='';
+      for(let attempt=0;attempt<4;attempt++){
+        if(attempt)await sleepMs(900);
+        const verifiedInventory=await getListingInventory({listingId,keystring:session.keystring,
+          sharedSecret:session.sharedSecret,accessToken:session.accessToken});
+        const enabledProducts=enabledInventoryProducts(verifiedInventory);
+        const priceVerification=priceSyncPlanForInventory(verifiedInventory);
+        const badSkus=enabledProducts.filter(product=>!String(product?.sku||'').startsWith(`${artworkId}-`));
+        problem=enabledProducts.length<variantInventory.enabledCount
+          ?`Etsy shows ${enabledProducts.length} of the ${variantInventory.enabledCount} new variants.`
+          :badSkus.length?`Etsy still shows ${badSkus.length} variant(s) without ${artworkId} SKUs.`
+          :priceVerification.changed?`Etsy still reports ${priceVerification.changes.length} Silvia variant price mismatch(es) after conversion.`:'';
+        if(!problem)break;
       }
-
-      const enabledProducts = enabledInventoryProducts(verifiedInventory);
-      const badSkus = enabledProducts
-        .map(product => String(product?.sku || ''))
-        .filter(sku => !sku.startsWith(`${artworkId}-`));
-      if (badSkus.length) {
-        throw new Error(`Etsy conversion verification found ${badSkus.length} enabled variant(s) without ${artworkId} SKUs.`);
-      }
+      if(problem)throw new ConversionCheckError(problem);
 
       // Do not patch the description between inventory and taxonomy writes.
       // One final verification avoids multiple sanitization round trips.
@@ -2993,8 +3040,7 @@ async function performListingConversion(body){
       catch(error){framePhoto={status:'failed',error:String(error?.message||error).slice(0,240)};
         console.warn('Choose-frame photo for converted listing '+listingId+':',framePhoto.error)}
 
-      manifest.etsyConfiguredAt = new Date().toISOString();
-      manifest.etsyConfiguration = {
+      const etsyConfiguration = {
         listingId,
         sourceSystem: 'gelato-listing-converter',
         variants: variantInventory.products.length,
@@ -3005,7 +3051,12 @@ async function performListingConversion(body){
         framePhoto,
         existingSeoPreserved: true
       };
-      await saveArtworkManifest(manifest);
+      // Only these fields: the manifest was read minutes ago, and saving all of it
+      // would undo whatever was saved in it since.
+      await updateArtworkManifest(artworkId,current=>{
+        current.etsyConfiguredAt = new Date().toISOString();
+        current.etsyConfiguration = etsyConfiguration;
+      });
       // Switch master only after Etsy variant, price and attribute verification.
       let replacementActivated=null;
       if(reconvert){
@@ -3036,7 +3087,8 @@ async function performListingConversion(body){
           ].slice(-10)
         } : {}),
         cropJobId,
-        enabledVariants: variantInventory.enabledCount
+        enabledVariants: variantInventory.enabledCount,
+        ...(saved?.etsyBackup ? { etsyBackup: { ...saved.etsyBackup, state: 'done' } } : {})
       };
       });
 
@@ -3082,20 +3134,25 @@ async function runPendingListingConversions(){
   for(let cycle=0;cycle<30;cycle++){
    const job=await claimNextConversion();
    if(!job)break;
+   let stage=CONVERSION_STAGES.ready;
    const heartbeat=setInterval(()=>{
      void updateConversionJob(job.id,{status:'running',
-       progress:'Applying Etsy settings and checking variants (rate limits retried automatically)'})
+       progress:stage+'…'})
        .catch(error=>console.warn('[Etsy converter heartbeat]',error.message));
    },30000);
    heartbeat.unref?.();
+   const request={...job.request,onStage:name=>{stage=name}};
    try{
-    const result=await performListingConversion(job.request);
-    await updateConversionJob(job.id,{status:'completed',progress:'Etsy conversion verified',result});
+    const result=await (job.request.restore?performConverterRestore(request):performListingConversion(request));
+    await updateConversionJob(job.id,{status:'completed',progress:job.request.restore?'Old listing restored':'Etsy conversion verified',result});
     // The Listings page shows the listing as converted on its next refresh.
     masterListingPageCache.clear();
    }catch(error){
-    console.error('[Etsy converter queue] listing '+job.request.listingId+': '+error.message);
-    await updateConversionJob(job.id,{status:'failed',progress:'Conversion requires attention',error:error.message});
+    // The heartbeat stops first: it would mark a job waiting for its next try as running.
+    clearInterval(heartbeat);
+    const failure=classifyConversionFailure(error);
+    console.error('[Etsy converter queue] listing '+job.request.listingId+' ('+stage+'): '+failure.reason);
+    await failConversionAttempt(job.id,{...failure,stage});
    }finally{clearInterval(heartbeat);}
    // Give Etsy at least a second between separate listings.
    await sleepMs(1300);
@@ -6645,6 +6702,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { ok: false, error: 'Choose a master artwork file first.' });
       }
 
+      return await converterListingLock(listingId,async()=>{
       const session = await getEtsySession({ forceRefresh: true });
       const scopes = new Set(String(session.scope || '').split(/\s+/).filter(Boolean));
       if (!scopes.has('listings_r') || !scopes.has('listings_w')) {
@@ -6733,6 +6791,7 @@ const server = http.createServer(async (req, res) => {
         orientation: manifest.orientation,
         upload: reservation.uploads.master
       });
+      });
     } catch (error) {
       return sendJson(res, 400, { ok: false, error: error?.message || String(error) });
     }
@@ -6756,6 +6815,18 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res,200,{ok:true,job:await cancelConversion(id)});
     }catch(error){return sendJson(res,409,{ok:false,error:error.message})}
     return sendJson(res,405,{ok:false,error:'Method not supported'});
+  }
+  // Puts a half-converted listing's Etsy backup back, through the same queue.
+  if (req.method === 'POST' && url.pathname === '/api/listing-converter/restore') {
+    if (!requireAdminApi(req, res)) return;
+    try {
+      const listingId=Number((await readJsonBody(req)).listingId);
+      const entry=(await loadListingConverterMap()).listings[String(listingId)];
+      if(entry?.etsyBackup?.state!=='writing')throw Error('This listing has no unfinished conversion to restore.');
+      const queued=await enqueueConversion({listingId,artworkId:entry.artworkId,restore:true});
+      void runPendingListingConversions();
+      return sendJson(res,202,{ok:true,queued:true,...queued});
+    }catch(error){return sendJson(res,400,{ok:false,error:error?.message||String(error)})}
   }
   if (req.method === 'POST' && url.pathname === '/api/listing-converter/convert') {
     if (!requireAdminApi(req, res)) return;

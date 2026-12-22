@@ -57,5 +57,5 @@ test('an unfinished conversion is finished from its card through the converter q
   assert.match(finish, /request\('\/api\/listing-converter\/queue\/'\+encodeURIComponent\(job\.id\)\)/);
   assert.match(finish, /if\(job\?\.status!=='completed'\)throw Error/);
   const server = readFileSync(new URL('../src/server.mjs', import.meta.url), 'utf8');
-  assert.match(server, /status:'completed',progress:'Etsy conversion verified',result\}\);\n    \/\/ The Listings page shows the listing as converted on its next refresh\.\n    masterListingPageCache\.clear\(\);/);
+  assert.match(server, /status:'completed',progress:job\.request\.restore\?'Old listing restored':'Etsy conversion verified',result\}\);\n    \/\/ The Listings page shows the listing as converted on its next refresh\.\n    masterListingPageCache\.clear\(\);/);
 });
