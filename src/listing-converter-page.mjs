@@ -89,8 +89,34 @@ let listingData=[],queueJobs=[];
 const batchBar=document.getElementById('batch-bar'),batchStatus=document.getElementById('batch-status');
 let batch=new Map(); // listingId -> {state:'working'|'done'|'attention', jobId}
 const batchCount=state=>[...batch.values()].filter(v=>v.state===state).length;
+// What the server has saved, for this page after a reload and for other tabs.
+let saved={items:[],counts:{total:0,done:0,attention:0,needFile:0,working:0}};
+async function refreshProgress(){
+ try{
+  const response=await fetch('/api/listing-converter/progress',{cache:'no-store'});
+  const data=await response.json();
+  if(!response.ok||!data.ok)throw Error(data.error||'Progress unavailable');
+  saved=data;renderBatch();
+  for(const item of data.items){
+   if(batch.get(String(item.listingId))?.state==='working'||queueForListing(item.listingId))continue;
+   const card=cards.querySelector('article[data-listing-id="'+item.listingId+'"]');
+   if(!card||item.stage==='done')continue;
+   const status=card.querySelector('.cardstatus');
+   status.className='cardstatus '+(item.stage==='attention'?'bad':'warn');
+   status.textContent=item.message+(item.needsFile?' The page was closed before it was uploaded: choose this file again.':'');
+   card.querySelector('.progress span').style.width=item.percent+'%';
+  }
+ }catch(error){console.warn('Converter progress:',error.message)}
+}
 function renderBatch(){
- if(!batch.size){batchBar.hidden=true;return}
+ if(!batch.size){
+  const c=saved.counts;
+  batchBar.hidden=!(c.working||c.attention);
+  batchStatus.className='batch '+(c.working?'':'attention');
+  batchStatus.textContent=c.working+' in progress · '+c.done+' done today'+(c.attention?' · '+c.attention+' need attention':'')+
+   (c.needFile?' · '+c.needFile+' waiting for their file':'');
+  return;
+ }
  batchBar.hidden=false;
  const total=batch.size,done=batchCount('done'),attention=batchCount('attention'),working=batchCount('working');
  const plural=n=>n===1?' listing':' listings';
@@ -797,7 +823,7 @@ async function loadListings(){
        :{...item,imageLoaded:false};
     });
     renderCards();
-    void refreshConversionQueue();
+    void refreshConversionQueue().then(refreshProgress);
   }catch(error){
     listStatus.className='status bad';
     listStatus.textContent=String(error.message||error);
@@ -812,6 +838,7 @@ refreshWorker();
 loadListings();
 setInterval(refreshWorker,12000);
 setInterval(()=>{void refreshConversionQueue()},5000);
+setInterval(()=>{void refreshProgress()},8000);
 </script>
 </body>
 </html>`;

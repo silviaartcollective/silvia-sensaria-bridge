@@ -47,7 +47,7 @@ test('UI shows cards before queue request and lazy-loads previews at bounded con
  const end=page.indexOf('</script>',start);
  assert.ok(end>start);
  assert.doesNotThrow(()=>new vm.Script(page.slice(start+8,end)));
- assert.match(page,/renderCards\(\);\s*void refreshConversionQueue\(\);/);
+ assert.match(page,/renderCards\(\);\s*void refreshConversionQueue\(\)\.then\(refreshProgress\);/);
  assert.match(page,/MAX_PREVIEW_REQUESTS=4/);
  assert.match(page,/IntersectionObserver\(entries/);
  assert.match(page,/previewObserver\.observe\(card\)/);

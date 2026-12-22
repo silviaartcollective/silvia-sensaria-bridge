@@ -2,6 +2,7 @@ import { describeError } from './error-text.mjs';
 import { createEtsyTokenStore } from './etsy-token-store.mjs';
 import { scanFirstPhotos, cropFirstPhotos, stopFirstPhotoJob, firstPhotoJobRunning, zoomedSinceSeconds } from './first-photo-crop.mjs';
 import { createConverterMapUpdater, normalizeConverterMap } from './converter-map-store.mjs';
+import { createConverterCoordinator } from './converter-progress.mjs';
 import { createKeyedLock, CONVERSION_STAGES, ConversionCheckError, classifyConversionFailure, buildConverterBackup, backupHasOldVariants, restoreConverterBackup } from './converter-safety.mjs';
 import { supplierArtworkLink, isSupplierArtworkPath, verifySupplierArtworkPath } from './supplier-artwork-link.mjs';
 import { supplierArtworkCopy } from './supplier-artwork-copy.mjs';
@@ -83,7 +84,7 @@ import {originalEtsyCreationTimestamp,sortConverterListingsOldestFirst} from './
 import { listingSeoPreservation, describeEtsyDescriptionDifference, sameEtsyDescription } from './converter-description.mjs';
 import { hasAuthorizedConverterLink, linkedListingArtwork, unlinkedListingReason } from './listing-converter-link.mjs';
 import {
- enqueueConversion,failConversionAttempt,getConversionJob,getConversionQueueSummary,claimNextConversion,
+ enqueueConversion,failConversionAttempt,readConversionQueue,getConversionJob,getConversionQueueSummary,claimNextConversion,
  updateConversionJob,cancelConversion
 } from './listing-conversion-queue.mjs';
 import {
@@ -176,8 +177,7 @@ import {
   updateCropJobProgress,
   completeCropJob,
   failCropJob,
-  releaseCropJobsNotHeld
-} from './crop-job-store.mjs';
+  releaseCropJobsNotHeld, readCropJobStore } from './crop-job-store.mjs';
 import { podProviderStatus, testPodProvider } from './pod-providers.mjs';
 import { verifyEtsyWebhook, receiptReferenceFromEtsyResource } from './etsy-webhook.mjs';
 import {
@@ -2887,7 +2887,9 @@ async function performListingConversion(body){
       }
       const cropJobId = String(reconvert?replacement.record.jobId:(manifest.cropWorkerJobId||''));
       const cropJob = cropJobId ? await getCropJob(cropJobId) : null;
-      if (!cropJob || cropJob.status !== 'completed') {
+      // A finished crop job may have been trimmed from the list; the artwork record says so too.
+      const cropsRecorded=!reconvert&&!cropJob&&Boolean(cropJobId)&&manifest.fulfillmentRatiosReady===true;
+      if (!cropsRecorded && (!cropJob || cropJob.status !== 'completed')) {
         return conversionReply(409, {
           ok: false,
           error: 'The production crop job must finish before the Etsy listing can be converted.'
@@ -3121,11 +3123,47 @@ async function queueConverterAfterCrop(artworkId,cropJobId){
   if(!manifest.fulfillmentRatiosReady)return;
   const listingId=Number(manifest.sourceEtsyListingId);
   const entry=(await loadListingConverterMap()).listings?.[String(listingId)];
+  if(entry?.attention)return; // stopped until Try again is pressed
   if(entry?.status!=='reserved'||entry.artworkId!==artworkId)return;
   await enqueueConversion({listingId,artworkId});
   void runPendingListingConversions();
  }catch(error){console.warn('[Etsy converter] queueing '+artworkId+' after its crops:',error.message)}
 }
+// The master of a reserved listing is in R2 and is the file last chosen for it:
+// a replaced file has the same name in R2 until the new one arrives.
+async function converterMasterUploaded(manifest){
+ if(!manifest?.master?.key)return false;
+ let info;
+ try{info=await artworkObjectInfo(manifest.master.key)}
+ catch(error){if(isMissingR2Object(error))return false;throw error}
+ if(manifest.master.size&&info.size!==Number(manifest.master.size))return false;
+ const replacedAt=Date.parse(manifest.masterReplacedAt||0);
+ return !(replacedAt>0)||!info.lastModified||Date.parse(info.lastModified)>=replacedAt-30000;
+}
+async function queueConverterCrops(artworkId){
+ const manifest=await loadArtworkManifest(artworkId);
+ if(manifest.fulfillmentRatiosReady)return;
+ const {job}=await createCropJob({artworkId,masterKey:manifest.master.key,orientation:manifest.orientation,
+  width:manifest.master.width,height:manifest.master.height});
+ if(manifest.cropWorkerJobId===job.id)return;
+ await updateArtworkManifest(artworkId,latest=>{
+  if(latest.master?.key!==manifest.master.key)throw Error('Artwork changed before crop queue was saved.');
+  latest.cropWorkerJobId=job.id;latest.cropWorkerQueuedAt=new Date().toISOString();
+ });
+}
+// Moves every confirmed conversion on from what is saved (converter-progress.mjs).
+const converterCoordinator=createConverterCoordinator({loadMap:loadListingConverterMap,updateMap:updateListingConverterMap,
+ loadManifest:loadArtworkManifest,isUploaded:converterMasterUploaded,completeUpload:completeArtworkUpload,queueCrops:queueConverterCrops,
+ readCrops:()=>readCropJobStore(),readQueue:readConversionQueue,enqueue:enqueueConversion,runQueue:()=>runPendingListingConversions(),
+ lock:converterListingLock,workerOnline:()=>cropWorkerStatus().online});
+let converterTickAt=0;
+const converterTimer=setInterval(()=>{
+ // Every 15 s while something is in progress, else every minute.
+ if(Date.now()-converterTickAt<(converterCoordinator.busy()?14000:59000))return;
+ converterTickAt=Date.now();
+ converterCoordinator.tick().catch(error=>console.warn('[Etsy converter progress]',error.message));
+},15000);
+converterTimer.unref?.();
 let converterRunning=false;
 async function runPendingListingConversions(){
  if(converterRunning)return;
@@ -3141,7 +3179,8 @@ async function runPendingListingConversions(){
        .catch(error=>console.warn('[Etsy converter heartbeat]',error.message));
    },30000);
    heartbeat.unref?.();
-   const request={...job.request,onStage:name=>{stage=name}};
+   const request={...job.request,onStage:name=>{stage=name;
+     void updateConversionJob(job.id,{status:'running',stage}).catch(()=>{});}};
    try{
     const result=await (job.request.restore?performConverterRestore(request):performListingConversion(request));
     await updateConversionJob(job.id,{status:'completed',progress:job.request.restore?'Old listing restored':'Etsy conversion verified',result});
@@ -6725,6 +6764,10 @@ const server = http.createServer(async (req, res) => {
         const previous=await loadArtworkManifest(existing.artworkId);
         if(Number(previous.sourceEtsyListingId)!==listingId)
           throw new Error('Prior artwork reservation belongs to another Etsy listing.');
+        const continueReservation=()=>updateListingConverterMap(map=>{
+          const entry=map.listings[String(listingId)],at=new Date().toISOString();
+          Object.assign(entry,{continuedAt:at,startedAt:entry.startedAt||at,attention:null,cropTries:0});
+        });
         const sameFile=String(previous.master?.originalFilename||'')===String(body.master.filename||'') &&
           Number(previous.master?.size||0)===Number(body.master.size||0);
         if(!sameFile){
@@ -6732,7 +6775,11 @@ const server = http.createServer(async (req, res) => {
           // file): the chosen master takes the reserved artwork ID's place. Its
           // crops are made again; nothing on Etsy was converted yet.
           const filename=String(body.master.filename);
+          // Crops being made now would come from the earlier file.
+          if((await readCropJobStore()).jobs.some(job=>job.artworkId===existing.artworkId&&['claimed','processing','uploading'].includes(job.status)))
+            throw new Error('The PC is making crops of the earlier file for '+existing.artworkId+'. Wait for it to finish, then choose the new file again.');
           const replaced=await updateArtworkManifest(existing.artworkId,current=>{
+            current.masterReplacedAt=new Date().toISOString();
             current.replacedReservedMasters=[...(current.replacedReservedMasters||[]),
               {at:new Date().toISOString(),master:current.master}].slice(-10);
             current.master={originalFilename:filename,key:masterObjectKey(existing.artworkId,artworkFileExtension(filename)),
@@ -6741,12 +6788,14 @@ const server = http.createServer(async (req, res) => {
             for(const field of ['fulfillmentRatios','fulfillmentRatioInsufficient','fulfillmentRatiosReady','fulfillmentRatiosUpdatedAt',
               'cropWorkerJobId','cropWorkerQueuedAt'])delete current[field];
           });
+          await continueReservation();
           return sendJson(res,200,{ok:true,resumed:true,replacedFile:true,listingId,
             artworkId:existing.artworkId,orientation:replaced.orientation,uploadAlreadyPresent:false,cropJobId:null,
             upload:{key:replaced.master.key,contentType:replaced.master.contentType,
               uploadUrl:await signedArtworkUploadUrl(replaced.master.key,replaced.master.contentType)}});
         }
-        const uploadAlreadyPresent=await artworkObjectExists(previous.master.key);
+        const uploadAlreadyPresent=await converterMasterUploaded(previous);
+        await continueReservation();
         return sendJson(res,200,{ok:true,resumed:true,listingId,
           artworkId:existing.artworkId,orientation:previous.orientation,
           uploadAlreadyPresent,cropJobId:previous.cropWorkerJobId||null,
@@ -6780,7 +6829,9 @@ const server = http.createServer(async (req, res) => {
           artworkId: reservation.artworkId,
           status: 'reserved',
           orientation: manifest.orientation,
-          reservedAt: new Date().toISOString()
+          reservedAt: new Date().toISOString(),
+          startedAt: new Date().toISOString(),
+          continuedAt: new Date().toISOString()
         };
       });
 
@@ -6797,6 +6848,21 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // Where every conversion stands, from what is saved on the server.
+  if(req.method==='GET'&&url.pathname==='/api/listing-converter/progress'){
+    if(!requireAdminApi(req,res))return;
+    try{return sendJson(res,200,{ok:true,...await converterCoordinator.progress(),worker:cropWorkerStatus()})}
+    catch(error){return sendJson(res,503,{ok:false,error:'Progress is not available just now: '+error.message})}
+  }
+  // An upload finished, or Try again was pressed: goes on from the stage it reached.
+  if(req.method==='POST'&&url.pathname==='/api/listing-converter/continue'){
+    if(!requireAdminApi(req,res))return;
+    try{
+      const listingId=Number((await readJsonBody(req)).listingId);
+      if(!Number.isSafeInteger(listingId)||listingId<=0)throw Error('Valid Etsy listing ID required.');
+      return sendJson(res,202,{ok:true,...await converterCoordinator.resume(listingId),worker:cropWorkerStatus()});
+    }catch(error){return sendJson(res,400,{ok:false,error:error?.message||String(error)})}
+  }
   if (req.method==='GET'&&url.pathname==='/api/listing-converter/queue'){
     if(!requireAdminApi(req,res))return;
     try{return sendJson(res,200,{ok:true,jobs:await getConversionQueueSummary()})}
@@ -6840,6 +6906,11 @@ const server = http.createServer(async (req, res) => {
        await assertConverterArtworkReady({shopId:session.shop.shop_id,listingId,
         artworkId,revision:body.revision});
       }
+      if(body.reconvert!==true)await updateListingConverterMap(map=>{
+        const entry=map.listings[String(listingId)],at=new Date().toISOString();
+        if(entry?.status!=='reserved'||entry.artworkId!==artworkId)return false;
+        Object.assign(entry,{continuedAt:at,startedAt:entry.startedAt||at,attention:null});
+      });
       const queued=await enqueueConversion({listingId,artworkId,
        reconvert:body.reconvert===true,revision:body.revision});
       void runPendingListingConversions();

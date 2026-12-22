@@ -54,9 +54,12 @@ export async function readCropJobStore(readObject=getJsonObject) {
 async function readStore() { return readCropJobStore(); }
 
 async function writeStore(store) {
-  const jobs = [...(store.jobs || [])]
+  // Only finished jobs are trimmed: a large batch used to push its own waiting
+  // crops off the list.
+  const all = store.jobs || [], active = all.filter(job => ACTIVE_STATUSES.has(job.status));
+  const jobs = [...active, ...all.filter(job => !ACTIVE_STATUSES.has(job.status))
     .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))
-    .slice(0, MAX_STORED_JOBS);
+    .slice(0, Math.max(20, MAX_STORED_JOBS - active.length))];
   await putJsonObject(storeKey(), { version: 1, jobs });
   return { version: 1, jobs };
 }
