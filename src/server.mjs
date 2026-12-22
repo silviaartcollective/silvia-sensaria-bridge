@@ -3154,7 +3154,7 @@ async function queueConverterCrops(artworkId){
 }
 // Moves every confirmed conversion on from what is saved (converter-progress.mjs).
 const converterCoordinator=createConverterCoordinator({loadMap:loadListingConverterMap,updateMap:updateListingConverterMap,
- loadManifest:loadArtworkManifest,isUploaded:converterMasterUploaded,completeUpload:completeArtworkUpload,queueCrops:queueConverterCrops,
+ loadManifest:loadArtworkManifest,isUploaded:converterMasterUploaded,completeUpload:async artworkId=>{await completeArtworkUpload(artworkId);queueOriginal(artworkId)},queueCrops:queueConverterCrops,
  readCrops:()=>readCropJobStore(),readQueue:readConversionQueue,enqueue:enqueueConversion,runQueue:()=>runPendingListingConversions(),
  lock:converterListingLock,workerOnline:()=>cropWorkerStatus().online});
 let converterTickAt=0;
