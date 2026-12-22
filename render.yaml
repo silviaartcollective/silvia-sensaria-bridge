@@ -22,18 +22,20 @@ services:
         sync: false
       - key: FULFILLMENT_MODE
         value: shadow
+      # Ordering switches are set in Render only. A value here would replace the
+      # owner's choice at every Blueprint sync. Not set means off.
       - key: FULFILLMENT_LIVE_SUBMISSION_ENABLED
-        value: "false"
+        sync: false
       # Order Tracking sends tracking to Etsy (Mark shipped on Etsy, or automatic
       # completion from Gmail). "false" switches that off.
       - key: ETSY_SHIPMENT_SUBMISSION_ENABLED
         value: "true"
       - key: GELATO_FULFILLMENT_ENABLED
-        value: "false"
+        sync: false
       - key: PRODIGI_FULFILLMENT_ENABLED
-        value: "false"
+        sync: false
       - key: ARTELO_FULFILLMENT_ENABLED
-        value: "false"
+        sync: false
       # Receipts that may be sent to a supplier one at a time from Fulfillment
       # Review (comma-separated). Empty: none. See docs/supplier-submission-safety.md.
       - key: SUPPLIER_SUBMISSION_ALLOWED_RECEIPTS
@@ -56,9 +58,9 @@ services:
       - key: ARTELO_TEST_ORDER_ENABLED
         value: "false"
       - key: PRINTSHRIMP_FULFILLMENT_ENABLED
-        value: "false"
+        sync: false
       - key: PRINTIFY_FULFILLMENT_ENABLED
-        value: "false"
+        sync: false
       - key: PRINTIFY_API_TOKEN
         sync: false
       - key: PRINTIFY_API_URL
@@ -84,7 +86,7 @@ services:
       - key: PRINTFUL_STORE_ID
         sync: false
       - key: PRINTFUL_FULFILLMENT_ENABLED
-        value: "false"
+        sync: false
       - key: LUMAPRINTS_API_KEY
         sync: false
       - key: LUMAPRINTS_API_SECRET
@@ -92,13 +94,13 @@ services:
       - key: LUMAPRINTS_STORE_ID
         sync: false
       - key: LUMAPRINTS_FULFILLMENT_ENABLED
-        value: "false"
+        sync: false
       - key: GOOTEN_RECIPE_ID
         sync: false
       - key: GOOTEN_PARTNER_BILLING_KEY
         sync: false
       - key: GOOTEN_FULFILLMENT_ENABLED
-        value: "false"
+        sync: false
       - key: R2_ACCOUNT_ID
         sync: false
       - key: R2_ACCESS_KEY_ID
