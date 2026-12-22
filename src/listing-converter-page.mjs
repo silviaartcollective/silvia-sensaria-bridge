@@ -933,7 +933,7 @@ async function loadListings(){
 
 search.addEventListener('input',renderCards);
 // What converter-bulk-client.js uses from this page.
-window.ConverterPage={listings:()=>listingData,busy:id=>['working'].includes(groupOf({listingId:id})),withSetupSlot,requestJsonRetry,putFile,launchWorkerIfOffline,
+window.ConverterPage={skuPrefix:'SAC',listings:()=>listingData,busy:id=>['working'].includes(groupOf({listingId:id})),withSetupSlot,requestJsonRetry,putFile,launchWorkerIfOffline,
  preview:showPreview,refresh:refreshProgress};
 refresh.addEventListener('click',loadListings);
 refreshWorker();

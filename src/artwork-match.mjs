@@ -89,3 +89,14 @@ export function rankMatches(scores) {
   const likely = Boolean(first && first.score >= 0.94 && first.score - (second?.score || 0) >= 0.05);
   return { ranked: ranked.filter(item => item.score >= 0.6).slice(0, 3), likely };
 }
+
+// What to tell the operator: 'match' (one unconverted listing stands out),
+// 'taken' (the artwork hangs in a listing that is already converted or in
+// progress) or 'unclear'. Soft landscapes all look a little alike, so a weak
+// score is never put forward as the listing.
+export function judgeMatch(scores, otherScores = {}) {
+  const open = rankMatches(scores), other = rankMatches(otherScores);
+  if (open.likely) return { ...open, kind: 'match', listingId: open.ranked[0].listingId };
+  if (other.likely && other.ranked[0].score >= (open.ranked[0]?.score || 0) + 0.03) return { ...open, kind: 'taken', listingId: null, takenId: other.ranked[0].listingId };
+  return { ...open, kind: 'unclear', listingId: null };
+}
