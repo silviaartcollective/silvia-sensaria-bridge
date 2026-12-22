@@ -169,7 +169,8 @@ export async function listArtworkKeys(prefix, max = 50) {
 export async function artworkObjectInfo(key) {
   const client=r2Client(),config=r2Config();
   const response=await client.send(new HeadObjectCommand({Bucket:config.bucket,Key:String(key)}));
-  return {size:Number(response.ContentLength||0),contentType:String(response.ContentType||''),etag:response.ETag||null};
+  return {size:Number(response.ContentLength||0),contentType:String(response.ContentType||''),etag:response.ETag||null,
+    lastModified:response.LastModified?new Date(response.LastModified).toISOString():null};
 }
 
 export async function artworkObjectExists(key) {

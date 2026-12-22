@@ -113,18 +113,19 @@ export async function claimNextConversion(){
   if(!next){if(reclaimed)await saveQueue(store);return null}
   next.status='running';next.startedAt=new Date().toISOString();
   next.updatedAt=next.startedAt;next.attempts++;
-  next.retryAt=null;next.error=null;
+  next.retryAt=null;next.error=null;next.stage='';
   next.progress='Applying and verifying Etsy variants';
   await saveQueue(store);
   return clone(next);
  });
 }
-export async function updateConversionJob(id,{status,progress,error,result}={}){
+export async function updateConversionJob(id,{status,progress,error,result,stage}={}){
  return lock(async()=>{
   const store=await readConversionQueue(),job=store.jobs.find(j=>j.id===String(id));
   if(!job)throw Error('Conversion queue job not found');
   if(['completed','failed','canceled'].includes(job.status))return clone(job);
   if(status&&['running','completed','failed','canceled'].includes(status))job.status=status;
+  if(stage!==undefined)job.stage=String(stage).slice(0,80);
   if(progress!==undefined)job.progress=String(progress).slice(0,300);
   if(error!==undefined)job.error=String(error||'').slice(0,700);
   if(result!==undefined)job.result=result;
