@@ -222,6 +222,9 @@ input:focus,textarea:focus,select:focus{outline:2px solid #cfd9cf;border-color:#
           <label>Auto renew
             <select id="should_auto_renew"><option value="true">On</option><option value="false">Off</option></select>
           </label>
+          <label>Zoom first photo <span class="muted">(Etsy thumbnail, a slight crop; saved for next time)</span>
+            <select id="first_photo_zoom"><option value="false">Off</option><option value="true">On</option></select>
+          </label>
         </div>
         <button class="btn" id="create-btn" type="submit" disabled>Create Etsy Draft</button>
       </form>
@@ -1232,7 +1235,8 @@ form.addEventListener('submit',async(e)=>{
     who_made:document.getElementById('who_made').value,
     when_made:document.getElementById('when_made').value,
     is_supply:document.getElementById('is_supply').value==='true',
-    should_auto_renew:document.getElementById('should_auto_renew').value==='true'
+    should_auto_renew:document.getElementById('should_auto_renew').value==='true',
+    first_photo_zoom:document.getElementById('first_photo_zoom').value==='true'
     };
 
     let r;
@@ -1309,5 +1313,17 @@ form.addEventListener('submit',async(e)=>{
 <script>${SEO_PASTE_SCRIPT}</script>
 <script src="/assets/photo-organizer-client.js" defer></script>
 <script type="module" src="/assets/mockup-generator-client.js"></script>
+<script>
+// The Product Creator's "Zoom first photo" choice is remembered in the app.
+(function(){
+  const box=document.getElementById('first_photo_zoom');
+  if(!box)return;
+  fetch('/api/settings/product-creator',{cache:'no-store'}).then(r=>r.json()).then(d=>{if(d&&d.ok)box.value=d.zoomFirstPhoto?'true':'false';}).catch(()=>{});
+  box.addEventListener('change',()=>{
+    fetch('/api/settings/product-creator',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({zoomFirstPhoto:box.value==='true'})}).catch(()=>{});
+  });
+})();
+</script>
 </body></html>`;
 }
