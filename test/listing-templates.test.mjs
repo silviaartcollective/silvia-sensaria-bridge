@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
-import {cleanListingTemplate,listingDescription,TEMPLATE_ORIENTATIONS} from '../src/listing-templates.mjs';
+import {cleanListingTemplate,listingDescription,INCH_SIZE_NOTE,TEMPLATE_ORIENTATIONS} from '../src/listing-templates.mjs';
 import {listingLayoutForManifest} from '../src/panoramic-layout.mjs';
 import {renderListingsPage} from '../src/listings-page.mjs';
 import {renderProductCreator} from '../src/product-creator.mjs';
@@ -27,8 +27,8 @@ test('a listing template keeps only valid Product Creator defaults; empty fields
 test('a new listing gets its orientation template\'s description, or the built-in one',()=>{
  const parts={seoDescription:'A calm meadow.',shopSectionName:'Landscapes',shopSectionUrl:'https://etsy.test/s'};
  assert.equal(listingDescription({description_template:'V\n{{SHORT_SEO_DESCRIPTION}}\n{{SHOP_SECTION_NAME}} {{SHOP_SECTION_URL}}'},'B',parts),
-  'V\nA calm meadow.\nLandscapes https://etsy.test/s');
- assert.equal(listingDescription({},'Built-in {{SHORT_SEO_DESCRIPTION}}',parts),'Built-in A calm meadow.');
+  'V\nA calm meadow.\nLandscapes https://etsy.test/s\n\n'+INCH_SIZE_NOTE);
+ assert.equal(listingDescription({},'Built-in {{SHORT_SEO_DESCRIPTION}}',parts),'Built-in A calm meadow.\n\n'+INCH_SIZE_NOTE);
  const server=read('src/server.mjs');
  assert.match(server,/orientations\?\.\[listingLayoutForManifest\(manifest\)\]/);
  assert.match(server,/body\.should_auto_renew = typeof body\.should_auto_renew === 'boolean' \? body\.should_auto_renew : listingDefaults\.autoRenew;/);
@@ -68,4 +68,15 @@ test('the Product Creator picks the template like the listing layout and keeps w
  assert.match(script,/chosenInForm\.add\('shop_section_id'\)/);
  assert.match(script,/if\(event\.isTrusted\)chosenInForm\.add\(id\)/);
  assert.match(html,/id="template-status"/);
+});
+
+test('every new description says the inches are the real size, once',()=>{
+ const builtIn=JSON.parse(read('config/listing-defaults.json')).descriptionTemplate;
+ const count=text=>text.split(INCH_SIZE_NOTE).length-1;
+ assert.equal(count(builtIn),1);
+ assert.equal(count(listingDescription(null,builtIn)),1);
+ // A template saved from the earlier built-in text gets the line in the same place.
+ assert.equal(listingDescription({description_template:builtIn.replace(INCH_SIZE_NOTE+'\n','')},builtIn),listingDescription(null,builtIn));
+ // One that already says it, in its own words, is left alone.
+ assert.equal(listingDescription({description_template:'{{SHORT_SEO_DESCRIPTION}} The cm are rounded.'},builtIn),' The cm are rounded.');
 });

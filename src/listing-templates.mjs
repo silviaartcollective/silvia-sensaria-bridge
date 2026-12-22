@@ -78,9 +78,21 @@ export async function saveListingTemplate(orientation,input){
   return next;
 }
 
+// Suppliers make the inch size; the cm in the size options are rounded, so a
+// buyer who picks a frame by the cm gets the wrong one. The built-in description
+// says so; a saved template that does not mention it gets the line in its notes
+// (after the "physical product" line), or at its end.
+export const INCH_SIZE_NOTE='• Sizes are made to the inch measurement; centimeters are rounded. Please use the inches when choosing a frame';
+export function withInchSizeNote(text){
+  if(/inch measurement/i.test(text)||/(?:cm|centimet(?:er|re)s?)\b[^.\n]*\brounded/i.test(text))return text;
+  const lines=text.split('\n'),at=lines.findIndex(line=>/^\s*•.*physical product/i.test(line));
+  if(at<0)return text.trimEnd()+'\n\n'+INCH_SIZE_NOTE;
+  lines.splice(at+1,0,INCH_SIZE_NOTE);
+  return lines.join('\n');
+}
 // The description for a new listing: the orientation's template, else the built-in one.
 export function listingDescription(template,builtIn,{seoDescription='',shopSectionName='',shopSectionUrl=''}={}){
-  return String(template?.description_template||builtIn)
+  return withInchSizeNote(String(template?.description_template||builtIn))
     .replace(DESCRIPTION_PLACEHOLDER,seoDescription)
     .replace('{{SHOP_SECTION_NAME}}',shopSectionName)
     .replace('{{SHOP_SECTION_URL}}',shopSectionUrl);
