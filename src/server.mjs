@@ -7226,7 +7226,15 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && artworkCompleteMatch) {
     if (!requireAdminApi(req, res)) return;
     try {
-      const manifest = await completeArtworkUpload(artworkCompleteMatch[1].toUpperCase());
+      const uploadedId = artworkCompleteMatch[1].toUpperCase(), saved = await loadArtworkManifest(uploadedId);
+      // The server finishes converter uploads too: one at a time, and only once,
+      // so neither saves over the crop job the other just recorded.
+      const manifest = saved?.sourceSystem === 'gelato-listing-converter'
+        ? await converterListingLock(saved.sourceEtsyListingId, async () => {
+          const latest = await loadArtworkManifest(uploadedId);
+          return latest.status === 'ready' ? latest : completeArtworkUpload(uploadedId);
+        })
+        : await completeArtworkUpload(uploadedId);
       queueOriginal(manifest.artworkId);
       return sendJson(res, 200, { ok: true, artworkId: manifest.artworkId, manifest });
     } catch (error) {

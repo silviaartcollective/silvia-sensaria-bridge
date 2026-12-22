@@ -124,3 +124,15 @@ test('the crop list never drops crops still waiting, and a replaced master is no
     assert.equal(await make({ size: 10, lastModified: '2026-12-22T10:01:00Z' })(manifest), true);
   });
 });
+
+test('an upload finished by the page and the server at once is completed once, keeping its crop job', async () => {
+  const server = readFileSync(new URL('../src/server.mjs', import.meta.url), 'utf8'), from = server.indexOf('const uploadedId = artworkCompleteMatch');
+  const code = server.slice(from, server.indexOf(': await completeArtworkUpload(uploadedId);', from)) + ': await completeArtworkUpload(uploadedId); return manifest;';
+  let manifest = { artworkId: 'A', status: 'uploading', sourceSystem: 'gelato-listing-converter', sourceEtsyListingId: 5 }, completed = 0;
+  const complete = async () => { completed++; const copyOf = copy(manifest); await new Promise(r => setTimeout(r, 5)); manifest = { ...copyOf, status: 'ready' }; return manifest; };
+  const AsyncFunction = (async () => {}).constructor, lock = createKeyedLock();
+  const page = () => new AsyncFunction('artworkCompleteMatch', 'loadArtworkManifest', 'converterListingLock', 'completeArtworkUpload', code)([0, 'a'], async () => copy(manifest), lock, complete);
+  const own = lock('5', async () => { await complete(); manifest.cropWorkerJobId = 'crop1'; });
+  await Promise.all([own, page(), page()]);
+  assert.equal(completed, 1); assert.equal(manifest.cropWorkerJobId, 'crop1');
+});
