@@ -92,7 +92,8 @@ const MOVE_SUPPLIERS=[['lumaprints','Lumaprints'],['sensaria','Sensaria'],['prin
  ['gelato','Gelato'],['printify','Printify'],['printful','Printful'],['gooten','Gooten']];
 function mount(root,{receipt,report:pageReport}){
  if(!root)return null;
- root.innerHTML='<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">'+
+ root.innerHTML='<div data-so="old-sku" hidden style="border:1px solid #b8934f;border-radius:8px;padding:12px;margin:6px 0;font-size:13px"></div>'+
+  '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">'+
   '<button type="button" data-so="diagnose">Diagnose this order</button>'+
   '<button type="button" data-so="preview" data-artelo>Preview Artelo order</button>'+
   '<button type="button" data-so="verify" data-artelo>Check Artelo status</button>'+
@@ -211,12 +212,43 @@ function mount(root,{receipt,report:pageReport}){
   moveRecord=d.submission;el('move-confirm').value='';
   report('This order is now assigned to '+d.submission.provider+'.'+(d.trackingLink?.released?' Its Order Tracking link to '+d.trackingLink.supplier+' order '+d.trackingLink.supplierOrderId+' was removed.':d.trackingLink?.reason?' '+d.trackingLink.reason:'')+' Order it there, then link the supplier order in Order Tracking.');
  }));
- const reset=()=>{el('status').textContent='';moveRecord=undefined;if(el('move-to'))el('move-to').value='';if(el('move-confirm')){el('move-confirm').value='';el('move-confirm').placeholder='';}el('out').hidden=true;el('out').textContent='';el('submit-box').hidden=true;el('dashboard').checked=false;el('confirm').value='';};
+ // An order under an old Gelato SKU: what each item is now, to be confirmed.
+ let oldSkuFor='';
+ const showOldSku=async id=>{
+  const box=el('old-sku');oldSkuFor=String(id||'');box.hidden=true;box.replaceChildren();
+  if(!oldSkuFor)return;
+  let d;try{d=await api(path(id,'old-sku'));}catch{return;}
+  if(oldSkuFor!==String(id)||!d.needed)return;
+  const add=(tag,text,style)=>{const node=document.createElement(tag);node.textContent=text;if(style)node.style.cssText=style;box.append(node);return node;};
+  add('strong',d.confirmed?'Old Gelato order · match confirmed':'Old Gelato order');
+  for(const l of d.lines){
+   const row=document.createElement('div');row.style.cssText='display:flex;gap:12px;align-items:center;margin:10px 0';
+   if(l.ok){const img=document.createElement('img');img.alt='Linked artwork '+l.artworkId;img.src='/api/artwork-library/'+l.artworkId+'/gallery';
+    img.style.cssText='width:84px;height:84px;object-fit:contain';img.onerror=()=>img.remove();row.append(img);}
+   const text=document.createElement('div');text.style.whiteSpace='pre-line';
+   text.textContent=(l.title||'Listing '+l.listingId)+'\nBuyer chose: '+l.options.map(o=>o.value).join(' · ')+'\n'+
+    (l.ok?'Matches: '+l.artworkId+' · '+l.size+' in · '+l.style+' ('+l.newSku+')'+(l.warning?'\n⚠ '+l.warning:''):'No exact match: '+l.reason);
+   row.append(text);box.append(row);
+  }
+  if(d.ready&&!d.confirmed){
+   add('p','Check that the picture, size and style are what the buyer chose. Confirming orders nothing; you still approve and send the order yourself.','margin:6px 0');
+   const button=add('button','The match is right');button.type='button';
+   button.addEventListener('click',run(async()=>{
+    await api(path(id,'old-sku'),{skus:d.lines.map(l=>l.newSku)});
+    report('Match confirmed. Getting supplier prices…');
+    await showOldSku(id);
+    try{await api(path(id,'prepare'),{});report('Match confirmed and supplier prices ready. Open View Supplier Recommendation to check and approve. Nothing was ordered.');}
+    catch(error){report('Match confirmed. Supplier prices are not ready yet: '+String(error?.message||error),true);}
+   }));
+  }
+  box.hidden=false;
+ };
+ const reset=()=>{void showOldSku(receipt());el('status').textContent='';moveRecord=undefined;if(el('move-to'))el('move-to').value='';if(el('move-confirm')){el('move-confirm').value='';el('move-confirm').placeholder='';}el('out').hidden=true;el('out').textContent='';el('submit-box').hidden=true;el('dashboard').checked=false;el('confirm').value='';};
  const showArtelo=on=>{for(const b of root.querySelectorAll('[data-artelo]'))b.hidden=!on;if(!on)el('submit-box').hidden=true;};
  // Only the approved supplier's buttons (Diagnose always).
  const showSupplier=name=>{showArtelo(name==='artelo');el('ps-preview').hidden=name!=='printshrimp';el('ps-verify').hidden=name!=='printshrimp';
   el('lm-preview').hidden=name!=='lumaprints';el('lm-verify').hidden=name!=='lumaprints';};
- return {reset,showArtelo,showSupplier};
+ return {reset,showArtelo,showSupplier,showOldSku};
 }
 window.SupplierOrderPanel={mount,diagnosisText,previewText,printShrimpPreviewText,lumaprintsPreviewText};
 })();

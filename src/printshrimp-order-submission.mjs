@@ -24,6 +24,7 @@ import { createPrintShrimpOrder, validatePrintShrimpOrderPreview, getPrintShrimp
 import { artworkObjectInfo, getJsonObject, putJsonObject, isMissingR2Object } from './r2.mjs';
 import { ledgerStore, transition, blockedBy } from './supplier-order-ledger.mjs';
 import { iossNote, iossRequired, iossHoldReason } from './ioss.mjs';
+import { AUTO_HOLD_REASON } from './old-order-sku.mjs';
 
 const flag = (env, name) => String(env[name] || '').trim().toLowerCase() === 'true';
 const words = value => String(value ?? '').trim();
@@ -122,6 +123,7 @@ export async function previewPrintShrimpOrder(receiptId, { shopId, latestReceipt
   const destination = { supplier: 'printshrimp', country: String(receipt.country_iso || '').toUpperCase(), zip: receipt.zip, env: d.env || process.env };
   const customsNote = iossNote(destination);
   if (automatic && iossRequired(destination)) blockers.push(iossHoldReason('printshrimp'));
+  if (automatic && review.skuMatch) blockers.push(AUTO_HOLD_REASON);
   if (automatic) {
     if (review.status !== 'awaiting_supplier_approval') blockers.push(`The order is ${review.status || 'not reviewed'}, not a new recommendation.`);
   } else if (review.status !== 'approved_for_manual_order' || !review.approval?.planSignature || review.approval.planSignature !== plan?.signature)

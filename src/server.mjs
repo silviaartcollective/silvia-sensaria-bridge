@@ -3,6 +3,7 @@ import { createEtsyTokenStore } from './etsy-token-store.mjs';
 import { scanFirstPhotos, cropFirstPhotos, stopFirstPhotoJob, firstPhotoJobRunning, zoomedSinceSeconds } from './first-photo-crop.mjs';
 import { createConverterMapUpdater, normalizeConverterMap } from './converter-map-store.mjs';
 import { createConverterCoordinator } from './converter-progress.mjs';
+import { oldOrderMatches, withConfirmedSkus } from './old-order-sku.mjs';
 import { createKeyedLock, CONVERSION_STAGES, ConversionCheckError, classifyConversionFailure, buildConverterBackup, backupHasOldVariants, restoreConverterBackup } from './converter-safety.mjs';
 import { supplierArtworkLink, isSupplierArtworkPath, verifySupplierArtworkPath } from './supplier-artwork-link.mjs';
 import { supplierArtworkCopy } from './supplier-artwork-copy.mjs';
@@ -105,7 +106,7 @@ import { renderCustomOrdersPage } from './custom-orders-page.mjs';
 import { renderOrdersPage } from './orders-page.mjs';
 import { renderFulfillmentReviewPage } from './fulfillment-review-page.mjs';
 import { prepareRegularRoute, approveRegularRoute, planItems } from './regular-order-routing.mjs';
-import { listOrders, readOrder, recordImportedReceipt, optionalJson, reviewKey } from './custom-order-store.mjs';
+import { listOrders, readOrder, recordImportedReceipt, optionalJson, reviewKey, saveReview } from './custom-order-store.mjs';
 import { automaticallyPrepareReceipt, selectAutomaticCandidates } from './auto-fulfillment.mjs';
 import { classify, quote, savePlan, approve, markOrdered } from './custom-order-workflow.mjs';
 import { recentPaidReceipts, receiptTransactions } from './etsy-orders-read.mjs';
@@ -4797,6 +4798,32 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res,400,{ok:false,error:String(error.message||error),...(error.record?{submission:error.record}:{})});
     }
   }
+  // An order under an old Gelato SKU whose listing is converted now: its match
+  // (GET), and the operator's confirmation of it (POST). Orders nothing.
+  const oldSkuRoute=url.pathname.match(/^\/api\/fulfillment-review\/([1-9]\d{0,19})\/old-sku$/);
+  if(oldSkuRoute&&(req.method==='GET'||req.method==='POST')){
+    if(!requireAdminApi(req,res))return;
+    try{
+      const id=oldSkuRoute[1],[order,map]=await Promise.all([readOrder(id),loadListingConverterMap()]);
+      const view=review=>oldOrderMatches({receipt:order.staged?.receipt,review,listings:map.listings,prefix:'SAC'});
+      const current=view(order.review);
+      if(req.method==='GET')return sendJson(res,200,{ok:true,...current});
+      if(!String(req.headers['content-type']||'').toLowerCase().includes('application/json'))
+        return sendJson(res,415,{ok:false,error:'JSON request required.'});
+      const body=await readJsonBody(req),review=order.review||{};
+      if(!current.ready)throw Error('Not every item of this order has an exact match, so it stays in manual review.');
+      // What was on the screen is what is saved.
+      if(JSON.stringify(body.skus)!==JSON.stringify(current.lines.map(line=>line.newSku)))
+        throw Error('The match changed since you opened this order. Open it again and check it.');
+      if(['approved_for_manual_order','manually_ordered','supplier_submitted','submitted','fulfilled'].includes(review.status)||review.supplierOrderId||review.approval?.supplierOrderSubmitted)
+        throw Error('This order was already approved or placed; its match cannot be changed.');
+      const at=new Date().toISOString(),saved={...review,skuMatch:{at,lines:current.lines.map(({transactionId,oldSku,listingId,optionsKey,newSku})=>({transactionId,oldSku,listingId,optionsKey,newSku}))},
+        // The hold for the old SKU is over; other holds are found again.
+        automaticRouting:null,updatedAt:at};
+      await saveReview(id,saved);
+      return sendJson(res,200,{ok:true,...view(saved)});
+    }catch(error){return sendJson(res,400,{ok:false,error:String(error.message||error)});}
+  }
   const regularRoute=url.pathname.match(/^\/api\/fulfillment-review\/([1-9]\d{0,19})(?:\/(prepare|approve))?$/);
   if(regularRoute && req.method==='GET' && !regularRoute[2]){
     if(!requireAdminApi(req,res))return;
@@ -4969,6 +4996,8 @@ const server = http.createServer(async (req, res) => {
           latest.transactions=await receiptTransactions(session,id);
         stage('Verifying Sensaria recommendation and artwork source');
         const order=await readOrder(id);
+        // An old Gelato order is made with the SKUs confirmed for it.
+        latest.transactions=withConfirmedSkus(latest,order.review).transactions;
         // An order moved to Sensaria (its submission record) takes the CSV too.
         const assigned=await ledgerStore().read(id).catch(()=>null);
         const {plan}=validateSensariaCsvOrder(order,latest,shopId,{assignedTo:assigned?.state==='prepared'?assigned.provider:''});

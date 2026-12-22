@@ -16,6 +16,7 @@ import { artworkObjectExists } from './r2.mjs';
 import { createArteloOrder, getArteloOrder, validateArteloOrderPriceCheck, apiSizeFromLabel } from './artelo.mjs';
 import { ledgerStore, transition, blockedBy } from './supplier-order-ledger.mjs';
 import { iossNote, iossRequired, iossHoldReason } from './ioss.mjs';
+import { withConfirmedSkus, AUTO_HOLD_REASON } from './old-order-sku.mjs';
 
 const flag = (env, name) => String(env[name] || '').trim().toLowerCase() === 'true';
 const words = value => String(value ?? '').trim();
@@ -132,7 +133,7 @@ export async function diagnoseOrder(receiptId, { shopId, deps = {} } = {}) {
   try { order = await d.readOrder(id); }
   catch (error) { return { receiptId: id, imported: false, error: 'No imported Etsy receipt is stored for ' + id + ': ' + (error?.message || error) }; }
   const receipt = order?.staged?.receipt || {}, review = order?.review || {}, plan = review.regularPlan || null;
-  const transaction = (receipt.transactions || [])[0] || {};
+  const transaction = (withConfirmedSkus(receipt, review).transactions || [])[0] || {};
   const [ledger, tracking] = await Promise.all([d.ledger.read(id), d.trackingRecord(id).catch(() => null)]);
   const problems = [];
   let item = null, asset = null;
@@ -199,6 +200,7 @@ export async function previewArteloOrder(receiptId, { shopId, prefix = 'SAC', la
   const destination = { supplier: 'artelo', country: String(receipt.country_iso || '').toUpperCase(), zip: receipt.zip, env: d.env || process.env };
   const customsNote = iossNote(destination);
   if (automatic && iossRequired(destination)) blockers.push(iossHoldReason('artelo'));
+  if (automatic && review.skuMatch) blockers.push(AUTO_HOLD_REASON);
   if (automatic) {
     if (review.status !== 'awaiting_supplier_approval') blockers.push(`The order is ${review.status || 'not reviewed'}, not a new recommendation.`);
   } else if (review.status !== 'approved_for_manual_order' || !review.approval?.planSignature || review.approval.planSignature !== plan?.signature)

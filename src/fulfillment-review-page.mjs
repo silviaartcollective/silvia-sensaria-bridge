@@ -112,7 +112,8 @@ $('approve').addEventListener('click',()=>run(async()=>{
  addressVerified:checks[0],artworkVerified:checks[1],variantVerified:checks[2],priceVerified:checks[3]});
  report('Approved for manual supplier placement. Nothing was purchased.');}));
 // Order status: the shared supplier-order panel (supplier-order-client.js).
-window.SupplierOrderPanel?.mount($('supplier-order-panel'),{receipt:id,report});
+const orderPanel=window.SupplierOrderPanel?.mount($('supplier-order-panel'),{receipt:id,report});
+$('load').addEventListener('click',()=>orderPanel?.showOldSku(id()));
 const preset=new URLSearchParams(location.search).get('receipt');
 if(preset&&/^[1-9][0-9]{0,19}$/.test(preset)){
  $('receipt').value=preset;$('load').click();
