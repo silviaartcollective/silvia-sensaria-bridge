@@ -602,6 +602,15 @@ export async function updateListingProperty({
 }
 
 
+export async function deleteListingProperty({ shopId, listingId, propertyId, keystring, sharedSecret, accessToken }) {
+  const response = await fetch(
+    `${ETSY_API_BASE}/application/shops/${encodeURIComponent(shopId)}/listings/${encodeURIComponent(listingId)}/properties/${encodeURIComponent(propertyId)}`,
+    { method: 'DELETE', headers: apiHeaders({ keystring, sharedSecret, accessToken }) }
+  );
+  if (!response.ok && response.status !== 404)
+    throw new Error(`Etsy listing property removal failed (${response.status}): ${await response.text()}`);
+}
+
 export async function getListingInventory({
   listingId,
   keystring,

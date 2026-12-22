@@ -152,6 +152,10 @@ export function isMissingR2Object(error) {
   const status=Number(error?.$metadata?.httpStatusCode||0);
   const code=String(error?.name||error?.Code||error?.code||'').toLowerCase();
   const message=String(error?.message||'').toLowerCase();
+  // A failed connection is not a missing file: "getaddrinfo ENOTFOUND" is a
+  // network error, and a missing bucket is a wrong setting. Taking either for
+  // "no file yet" would start saved data over from empty.
+  if(/getaddrinfo|enotfound|eai_again|econn|etimedout|nosuchbucket|specified bucket/i.test(code+' '+message))return false;
   return status===404 || ['nosuchkey','notfound','nosuchobject'].includes(code) ||
     /the specified key does not exist|(?:key|object) does not exist|not.?found|no such key/i.test(message);
 }

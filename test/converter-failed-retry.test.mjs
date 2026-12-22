@@ -12,7 +12,7 @@ test('old failed Etsy jobs can retry from stored artwork without a second upload
  assert.doesNotThrow(()=>new vm.Script(js[1]));
  assert.match(js[1],/async function retrySavedEtsyConversion\(item,card\)/);
  assert.match(js[1],/item\.conversionStatus==='reserved'/);
- assert.match(js[1],/job\.status!=='failed'/);
+ assert.match(js[1],/job\.status==='failed'\|\|waiting\|\|restored/);
  assert.match(js[1],/if\(await retrySavedEtsyConversion\(item,card\)\)return/);
  const retry=js[1].slice(js[1].indexOf('async function retrySavedEtsyConversion('),js[1].indexOf('async function convertListing('));
  assert.match(retry,/queuedConversion\(item,card,\{listingId:item\.listingId,artworkId:item\.artworkId\}\)/);

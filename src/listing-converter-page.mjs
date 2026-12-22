@@ -340,9 +340,17 @@ function showQueueState(item,card){
  const input=card.querySelector('.master'),progress=card.querySelector('.progress span');
  const active=job&&['queued','running'].includes(job.status);
  remove.hidden=job?.status!=='queued';remove.disabled=!active;
+ card.querySelector('.restore').hidden=!item.restorable||job?.status==='running'||Boolean(active&&job.request.restore);
  button.disabled=!!active;input.disabled=!!active;
  if(!job)return;
- if(job.status==='queued'){
+ if(job.status==='queued'&&job.retryAt){
+  // It would go now if pressed: the server moves the same job to the front.
+  button.textContent='Try again now';button.disabled=false;
+  status.className='cardstatus warn';
+  status.textContent='Temporary problem while: '+(job.stage||'converting')+'. '+(job.error||'')+
+   ' The app tries again by itself at '+new Date(job.retryAt).toLocaleTimeString()+' (try '+(Number(job.retries||0)+1)+' of 5).';
+  progress.style.width='96%';
+ }else if(job.status==='queued'){
   button.textContent='Queued'+(job.position?' (#'+job.position+')':'');
   status.className='cardstatus warn';
   status.textContent='Waiting in Etsy queue'+(job.position?' · Position '+job.position:'')+
@@ -352,12 +360,18 @@ function showQueueState(item,card){
   button.textContent='Converting…';status.className='cardstatus';
   status.textContent=job.progress||'Applying Etsy variants and verifying prices…';
   progress.style.width='97%';
+ }else if(job.status==='completed'&&job.request.restore){
+  button.textContent=item.converted?'Reconvert listing':'Retry Etsy conversion';
+  status.className='cardstatus ok';
+  status.textContent='Old version restored and checked on Etsy.'+
+   (job.result?.warnings?.length?' Please check: '+job.result.warnings.join(', ')+'.':'')+' The artwork is saved, so you can convert again.';
+  progress.style.width='0%';item.restorable=false;
  }else if(job.status==='completed'){
   button.textContent=item.converted?'Reconvert listing':'Converted';
   status.className='cardstatus ok';
   status.textContent='Etsy conversion verified · '+job.request.artworkId+
    ' · '+String(job.result?.enabledVariants||0)+' variants checked.';
-  progress.style.width='100%';item.converted=true;item.artworkId=job.request.artworkId;
+  progress.style.width='100%';item.converted=true;item.restorable=false;item.artworkId=job.request.artworkId;
  }else if(job.status==='failed'){
   const canRetrySaved=!item.converted&&item.conversionStatus==='reserved'&&Boolean(item.artworkId);
   button.textContent=item.converted?'Reconvert listing':(canRetrySaved?'Retry Etsy conversion':'Retry conversion');
@@ -365,13 +379,14 @@ function showQueueState(item,card){
   const previousError=String(job.error||'Unknown error');
   const oldError=previousError.includes('Etsy did not preserve the original description and section link.');
   status.textContent=(oldError?'Earlier conversion attempt failed before the updated verification. ':'' )+
-   'Last attempt: '+previousError+
+   (job.stage?'Stopped at: '+job.stage+'. ':'Last attempt: ')+previousError+
+   (job.nextStep?' Next: '+job.nextStep:'')+
    (canRetrySaved?' Retry Etsy settings with saved artwork '+item.artworkId+
     ' (no artwork re-upload or re-cropping needed).':' Existing artwork remains available.');
  }else if(job.status==='canceled'){
   button.textContent=item.converted?'Reconvert listing':'Upload artwork & convert';
   status.className='cardstatus';
-  status.textContent='Queued conversion canceled before Etsy changed.';
+  status.textContent=job.attempts?'Stopped by you while waiting for another try.':'Queued conversion canceled before Etsy changed.';
  }
 }
 async function refreshConversionQueue(){
@@ -396,6 +411,13 @@ async function queuedConversion(item,card,payload){
  batchJob(item.listingId,result.job.id);
  queueJobs=queueJobs.filter(j=>j.id!==result.job.id);
  queueJobs.push({...result.job,position:result.position});
+ showQueueState(item,card);void refreshConversionQueue();
+}
+async function restoreListing(item,card){
+ if(!confirm('Put the old version of listing #'+item.listingId+' back on Etsy?\\n\\nIts variants, SKUs, prices, shipping profile, section, attributes and description return to how they were before the conversion started.'))return;
+ const result=await requestJsonRetry('/api/listing-converter/restore',{method:'POST',
+  headers:{'content-type':'application/json'},body:JSON.stringify({listingId:item.listingId})});
+ queueJobs=queueJobs.filter(j=>j.id!==result.job.id);queueJobs.push({...result.job,position:result.position});
  showQueueState(item,card);void refreshConversionQueue();
 }
 async function removeQueuedConversion(item,card){
@@ -502,6 +524,7 @@ function renderCards(){
           '<input class="master" type="file" accept="image/jpeg,image/png,image/webp,image/tiff,.jpg,.jpeg,.png,.webp,.tif,.tiff" aria-label="'+(item.converted?'Upload replacement master artwork (optional)':'Upload master artwork')+'">'+
           '<button class="btn '+(item.converted?'reconvert':'primary')+' convert" type="button">'+(item.converted?'Reconvert listing':'Upload artwork & convert')+'</button>'+
           '<button class="btn queue-remove" type="button" hidden>Remove from queue</button>'+
+          '<button class="btn restore" type="button" hidden>Restore old version</button>'+
           '<div class="progress"><span></span></div>'+
           '<div class="cardstatus '+(item.converted?'ok':'')+'">'+(item.converted?'Linked to '+esc(item.artworkId)+' · Silvia variants active.'+(item.reconversionCount?' · Reconverted '+item.reconversionCount+' time(s).':''):'Select the master artwork that belongs to this listing.')+'</div>'+
         '</div>'+
@@ -513,6 +536,12 @@ function renderCards(){
       removeQueuedConversion(item,card).catch(error=>{
        const status=card.querySelector('.cardstatus');
        status.className='cardstatus bad';status.textContent=String(error.message||error);
+      });
+    });
+    card.querySelector('.restore').addEventListener('click',()=>{
+      restoreListing(item,card).catch(error=>{
+       const status=card.querySelector('.cardstatus');
+       status.className='cardstatus bad';status.textContent='The restore could not be queued: '+String(error.message||error);
       });
     });
     cards.appendChild(card);
@@ -637,7 +666,8 @@ async function reconvertListing(item,card){
 
 async function retrySavedEtsyConversion(item,card){
  const job=queueForListing(item.listingId);
- if(!job||job.status!=='failed'||item.conversionStatus!=='reserved'||!item.artworkId)return false;
+ const waiting=job?.status==='queued'&&job.retryAt,restored=job?.status==='completed'&&job.request.restore;
+ if(!job||!(job.status==='failed'||waiting||restored)||item.conversionStatus!=='reserved'||!item.artworkId)return false;
  if(!confirm('Retry Etsy conversion for listing #'+item.listingId+' with saved artwork '+item.artworkId+
   '?\\n\\nThe master artwork and completed crop files will be reused from Cloudflare R2. '+
   'Etsy settings, SKUs and pricing will be verified again. No artwork re-upload is required.'))return true;
