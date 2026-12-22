@@ -9,6 +9,17 @@ export function renderListingConverterPage() {
 <style>
 :root{--bg:#f4f1eb;--panel:#fffdfa;--ink:#20221e;--muted:#74776f;--line:#dfdcd4;--green:#536454;--green2:#e8eee7;--amber:#946b35;--amber2:#f5ead9;--red:#9b4439}
 *{box-sizing:border-box}.batchbar[hidden]{display:none}.batch{font-weight:650;font-size:15px}.batch.done{color:var(--green)}.batch.attention{color:var(--amber)}body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif}.shell{max-width:1500px;margin:0 auto;padding:34px 24px 55px}.top{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:20px}.toplinks{display:flex;gap:10px;flex-wrap:wrap}.btn,a.btn{border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);padding:10px 13px;font:inherit;font-size:13px;font-weight:700;text-decoration:none;cursor:pointer}.btn.primary{background:#30352e;color:#fff;border-color:#30352e}.btn.reconvert{background:#e8eee7;color:#314333;border-color:#c9d5c6}.btn.reconvert:hover{background:#dde8dc}.queue-remove{font-size:11px!important;padding:7px 10px!important;color:#8f5446!important}.reconvert-note{border:1px solid #e2e7dd;background:#f3f6f1;border-radius:8px;padding:9px 10px;color:#536454;font-size:11px}.etsy-view{display:inline-flex;align-items:center;justify-content:center;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:#3b453b;font-size:12px;font-weight:650;text-decoration:none;white-space:nowrap}.etsy-view:hover{border-color:#a7b5a6;background:#f4f7f2}.etsy-view:focus-visible{outline:2px solid var(--green);outline-offset:2px}.btn:disabled{opacity:.5;cursor:not-allowed}h1{font-family:Georgia,serif;font-weight:500;font-size:38px;margin:0 0 7px}.sub{margin:0;color:var(--muted);font-size:14px;line-height:1.55}.statusbar{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:14px 16px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:18px}.status{font-size:12px;color:var(--muted);line-height:1.5}.status.ok{color:var(--green)}.status.bad{color:var(--red)}.status.warn{color:var(--amber)}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.card{background:var(--panel);border:1px solid var(--line);border-radius:15px;overflow:hidden;box-shadow:0 10px 28px rgba(40,40,30,.05)}.preview{aspect-ratio:4/3;background:#ebe8e1;display:grid;place-items:center;overflow:hidden}.preview img{width:100%;height:100%;object-fit:cover}.preview .empty{font-size:12px;color:var(--muted)}.body{padding:15px}.title{font-weight:700;font-size:14px;line-height:1.4;margin-bottom:6px}.meta{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:11px}.pill{font-size:10px;padding:5px 7px;border-radius:999px;background:#f1eee8;color:var(--muted)}.pill.done{background:var(--green2);color:var(--green)}.pill.warn{background:var(--amber2);color:var(--amber)}.upload{display:grid;gap:9px;margin-top:11px}.upload input[type=file]{width:100%;font-size:13px;color:var(--muted)}input[type=file]::file-selector-button{margin-right:12px;padding:12px 22px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font:inherit;font-size:14px;font-weight:700;cursor:pointer}input[type=file]::file-selector-button:hover{background:#f4f1ea}input[type=file]::-webkit-file-upload-button{margin-right:12px;padding:12px 22px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font:inherit;font-size:14px;font-weight:700;cursor:pointer}.progress{height:6px;background:#e7e3dc;border-radius:99px;overflow:hidden}.progress span{display:block;width:0;height:100%;background:#667867;transition:width .2s}.cardstatus{font-size:11px;line-height:1.45;color:var(--muted);min-height:34px}.cardstatus.ok{color:var(--green)}.cardstatus.bad{color:var(--red)}.cardstatus.warn{color:var(--amber)}.search{width:min(460px,100%);padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff;font:inherit}
+
+.filters{display:flex;gap:8px;flex-wrap:wrap}.filters .btn[aria-pressed=true]{background:#30352e;color:#fff;border-color:#30352e}
+.bulk{border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:18px;margin-bottom:18px}.bulk h2{font-size:18px;margin:0 0 10px}
+.bulk-drop{border:2px dashed #b9b5aa;border-radius:12px;padding:22px;text-align:center;display:block;cursor:pointer}.bulk-drop.over,.bulk-drop:focus-within{border-color:var(--green);background:var(--green2)}.bulk-drop input{position:absolute;opacity:0;width:1px;height:1px}
+.bulk-row{display:grid;grid-template-columns:150px 20px 150px minmax(0,1fr);gap:14px;padding:14px 0;border-bottom:1px solid var(--line);align-items:start}.bulk-row.confirmed{background:var(--green2)}
+.bulk-photo{width:150px;height:150px;object-fit:contain;background:#ece8df;border-radius:8px;display:grid;place-items:center;color:var(--muted);font-size:12px}.bulk-art .meta,.bulk-match .meta{display:block;overflow-wrap:anywhere;color:inherit}
+.bulk-arrow{align-self:center;color:var(--muted)}.bulk-side{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.bulk-side .cardstatus,.bulk-side .search,.bulk-others{flex-basis:100%;margin:0;max-width:none}.bulk-others{display:flex;gap:6px;align-items:center}
+.bulk-other{padding:0;border:1px solid var(--line);border-radius:6px;background:none;cursor:pointer}.bulk-mini{width:56px;height:56px;object-fit:cover;border-radius:6px;display:block}.bulk-tick{display:flex;gap:8px;align-items:center;font-weight:700;min-height:44px;cursor:pointer}.bulk-tick input{width:20px;height:20px}
+.bulk-bar{position:sticky;bottom:0;background:var(--panel);display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:14px 0 4px}.bulk-bar[hidden],.restore[hidden],.queue-remove[hidden],.again[hidden]{display:none}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);width:min(900px,94vw);max-height:88vh;overflow:auto}.compare{display:grid;grid-template-columns:1fr 1fr;gap:18px}.compare table{width:100%;border-collapse:collapse;font-size:12px}.compare td{padding:5px 4px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+@media(max-width:700px){.bulk-row{grid-template-columns:1fr 1fr}.bulk-arrow{display:none}.bulk-side{grid-column:1/-1}.bulk-photo{width:100%}.compare{grid-template-columns:1fr}.btn{min-height:44px}.shell{padding:20px 16px 40px}}
 @media(max-width:1050px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:700px){.grid{grid-template-columns:1fr}.top{flex-direction:column}h1{font-size:31px}}
 
 .app-shell{min-height:100vh;display:grid;grid-template-columns:238px minmax(0,1fr)}
@@ -52,7 +63,7 @@ export function renderListingConverterPage() {
   <div class="top">
     <div>
       <h1>Gelato → Silvia listing converter</h1>
-      <p class="sub">Choose the existing Etsy listing by its first mockup, upload the matching master artwork, and the app will assign the next SAC ID, store it in Cloudflare R2, run the shared cropper, replace the Gelato variants with Silvia variants/SKUs and apply the current Silvia price ladder. Existing Etsy title, description, tags, photos and video stay in place.</p>
+      <p class="sub">Moves old Gelato listings to Silvia variants, SKUs and prices. Photos, video, title, tags and description stay.</p>
     </div>
     
   </div>
@@ -64,14 +75,29 @@ export function renderListingConverterPage() {
 
   <div class="statusbar batchbar" id="batch-bar" hidden><div class="batch" id="batch-status" role="status" aria-live="polite"></div></div>
 
+  <section class="bulk" aria-labelledby="bulk-title">
+    <h2 id="bulk-title">Convert many at once</h2>
+    <label class="bulk-drop" id="bulk-drop"><input id="bulk-files" type="file" multiple accept="image/jpeg,image/png,image/webp,image/tiff,.jpg,.jpeg,.png,.webp,.tif,.tiff">
+      <strong>Drop your master artworks here</strong><br><span class="status">or click to choose them. The app suggests the listing for each one, and you check it.</span></label>
+    <div class="status" id="bulk-status" role="status" aria-live="polite"></div>
+    <div id="bulk-rows"></div>
+    <datalist id="bulk-listings"></datalist>
+    <div class="bulk-bar" id="bulk-bar" hidden><button class="btn primary" id="bulk-start" type="button" disabled>Convert</button><span class="status" id="bulk-count" role="status"></span><button class="btn" id="bulk-clear" type="button">Clear finished</button></div>
+  </section>
+
   <div class="statusbar">
+    <div class="filters" id="filters" role="group" aria-label="Show">
+      <button class="btn" type="button" data-filter="todo" aria-pressed="true">Not converted</button><button class="btn" type="button" data-filter="working" aria-pressed="false">In progress</button>
+      <button class="btn" type="button" data-filter="attention" aria-pressed="false">Needs attention</button><button class="btn" type="button" data-filter="converted" aria-pressed="false">Converted</button><button class="btn" type="button" data-filter="all" aria-pressed="false">All</button>
+    </div>
     <input class="search" id="search" placeholder="Search listing title or Etsy listing ID">
     <div class="status" id="list-status">Loading Etsy listings…</div>
-    <p class="sub">Oldest originally listed first. Etsy renewals and recent edits do not change this order.</p>
+    <p class="sub">Listings with orders under an old SKU come first. Oldest originally listed first after that.</p>
     <button class="btn" id="refresh" type="button">Refresh listings</button>
   </div>
 
   <section class="grid" id="cards"></section>
+  <dialog id="preview" aria-labelledby="preview-title"><h2 id="preview-title">Preview</h2><div id="preview-body"></div><form method="dialog"><button class="btn">Close</button></form></dialog>
 </main>
 </div>
 
@@ -91,21 +117,30 @@ let batch=new Map(); // listingId -> {state:'working'|'done'|'attention', jobId}
 const batchCount=state=>[...batch.values()].filter(v=>v.state===state).length;
 // What the server has saved, for this page after a reload and for other tabs.
 let saved={items:[],counts:{total:0,done:0,attention:0,needFile:0,working:0}};
+function paintProgress(){
+ for(const item of saved.items){
+  if(batch.get(String(item.listingId))?.state==='working'||(item.stage!=='attention'&&queueForListing(item.listingId)))continue;
+  const card=cards.querySelector('article[data-listing-id="'+item.listingId+'"]');
+  if(!card||item.stage==='done')continue;
+  card.querySelector('.again').hidden=item.stage!=='attention';
+  const status=card.querySelector('.cardstatus');
+  status.className='cardstatus '+(item.stage==='attention'?'bad':'warn');
+  status.textContent=item.message+(item.needsFile?' The page was closed before it was uploaded: choose this file again.':'');
+  card.querySelector('.progress span').style.width=item.percent+'%';
+ }
+}
 async function refreshProgress(){
  try{
   const response=await fetch('/api/listing-converter/progress',{cache:'no-store'});
   const data=await response.json();
   if(!response.ok||!data.ok)throw Error(data.error||'Progress unavailable');
-  saved=data;renderBatch();
-  for(const item of data.items){
-   if(batch.get(String(item.listingId))?.state==='working'||queueForListing(item.listingId))continue;
-   const card=cards.querySelector('article[data-listing-id="'+item.listingId+'"]');
-   if(!card||item.stage==='done')continue;
-   const status=card.querySelector('.cardstatus');
-   status.className='cardstatus '+(item.stage==='attention'?'bad':'warn');
-   status.textContent=item.message+(item.needsFile?' The page was closed before it was uploaded: choose this file again.':'');
-   card.querySelector('.progress span').style.width=item.percent+'%';
-  }
+  // Listings that moved to another group since the last look: redraw, unless a
+  // file is chosen or something is being typed on a card.
+  const groups=()=>listingData.map(groupOf).join();
+  const before=groups();saved=data;renderBatch();
+  for(const item of data.items)if(item.stage==='done'){const row=listingData.find(v=>Number(v.listingId)===Number(item.listingId));if(row&&!row.converted){row.converted=true;row.conversionStatus='converted';row.artworkId=item.artworkId;}}
+  if(groups()!==before){if([...cards.querySelectorAll('.master')].some(input=>input.files.length)||batchCount('working'))renderFilters();else renderCards();}
+  paintProgress();
  }catch(error){console.warn('Converter progress:',error.message)}
 }
 function renderBatch(){
@@ -517,11 +552,62 @@ const previewObserver=typeof IntersectionObserver==='function'?
   }
  },{rootMargin:'400px 0px'}):null;
 
+// Which filter a listing belongs to, from what the server saved.
+let filter='todo',orderCounts={};
+const savedFor=id=>saved.items.find(item=>Number(item.listingId)===Number(id));
+function groupOf(item){
+ const progress=savedFor(item.listingId),job=queueForListing(item.listingId);
+ if(progress?.stage==='attention'||(job?.status==='failed'&&!item.converted))return 'attention';
+ if(item.converted&&job?.status==='failed'&&job.request.reconvert)return 'attention';
+ if((progress&&progress.stage!=='done')||['queued','running'].includes(job?.status)||batch.get(String(item.listingId))?.state==='working')return 'working';
+ return item.converted||progress?.stage==='done'?'converted':'todo';
+}
+const ordersOf=item=>orderCounts[item.listingId]||{orders:0,open:0};
+function renderFilters(){
+ const totals={todo:0,working:0,attention:0,converted:0,all:listingData.length};
+ for(const item of listingData)totals[groupOf(item)]++;
+ for(const button of document.querySelectorAll('#filters [data-filter]')){
+  button.dataset.label||=button.textContent;
+  button.textContent=button.dataset.label+' '+totals[button.dataset.filter];
+  button.setAttribute('aria-pressed',String(button.dataset.filter===filter));
+ }
+}
+async function loadOrderCounts(){
+ try{
+  const response=await fetch('/api/listing-converter/order-counts',{cache:'no-store'}),data=await response.json();
+  if(response.ok&&data.ok){orderCounts=data.counts;if(Object.keys(orderCounts).length&&!batchCount('working'))renderCards();}
+ }catch(error){console.warn('Order counts:',error.message)}
+}
+async function showPreview(item,shape){
+ const dialog=document.getElementById('preview'),body=document.getElementById('preview-body');
+ document.getElementById('preview-title').textContent=item.title||('Listing #'+item.listingId);
+ body.textContent='Loading… Nothing is changed on Etsy.';dialog.showModal();
+ try{
+  const response=await fetch('/api/listing-converter/preview?listingId='+item.listingId+(shape?'&width='+shape.width+'&height='+shape.height:''),{cache:'no-store'}),data=await response.json();
+  if(!response.ok||!data.ok)throw Error(data.error||'Preview unavailable');
+  const table=(title,rows)=>'<div><h3>'+title+' ('+rows.length+')</h3><table>'+rows.map(row=>'<tr><td>'+esc(row.options)+'</td><td>'+esc(row.sku||'no SKU')+'</td><td>'+(row.price==null?'':Number(row.price).toFixed(2))+'</td></tr>').join('')+'</table></div>';
+  body.innerHTML='<p class="status">This is only a preview. Nothing was changed on Etsy.'+(data.shapeKnown?'':' Shown for a portrait artwork: choose the artwork first to see its own sizes.')+'</p>'+
+   '<p>Shipping profile: '+esc(data.shippingBefore)+' → '+esc(data.shippingAfter)+'</p>'+
+   '<div class="compare">'+table('Now on Etsy',data.before)+table('After converting',data.after)+'</div>';
+ }catch(error){body.textContent='The preview could not be loaded: '+String(error.message||error);}
+}
+async function tryAgain(item,card){
+ const result=await requestJsonRetry('/api/listing-converter/continue',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({listingId:item.listingId})});
+ saved=result;renderBatch();renderFilters();await refreshConversionQueue();void refreshProgress();
+}
+document.getElementById('filters').addEventListener('click',event=>{
+ const button=event.target.closest('[data-filter]');if(!button)return;
+ filter=button.dataset.filter;renderCards();
+});
 function renderCards(){
   if(previewObserver)previewObserver.disconnect();
   const q=search.value.trim().toLowerCase();
   cards.innerHTML='';
-  const visible=listingData.filter(item=>!q||String(item.title||'').toLowerCase().includes(q)||String(item.listingId).includes(q));
+  renderFilters();
+  // A search looks through every listing, whatever the filter.
+  const visible=listingData.filter(item=>q?String(item.title||'').toLowerCase().includes(q)||String(item.listingId).includes(q):filter==='all'||groupOf(item)===filter)
+   .map((item,index)=>({item,index})).sort((a,b)=>(a.item.converted?0:ordersOf(a.item).orders)<(b.item.converted?0:ordersOf(b.item).orders)?1:
+    (a.item.converted?0:ordersOf(a.item).orders)>(b.item.converted?0:ordersOf(b.item).orders)?-1:a.index-b.index).map(row=>row.item);
   listStatus.textContent=visible.length+' of '+listingData.length+' Etsy listings shown';
 
   for(const item of visible){
@@ -529,7 +615,8 @@ function renderCards(){
     card.className='card';
     card.dataset.listingId=String(item.listingId);
     const mapped=item.artworkId?'<span class="pill done">'+esc(item.artworkId)+'</span>':'<span class="pill warn">Gelato / not linked</span>';
-    const state='<span class="pill">'+esc(item.state||'')+'</span>';
+    const bought=item.converted?0:ordersOf(item).orders,open=ordersOf(item).open;
+    const state='<span class="pill">'+esc(item.state||'')+'</span>'+(bought?'<span class="pill warn">'+bought+(bought===1?' order':' orders')+(open?' · '+open+' to send':'')+'</span>':'');
     const image=item.firstImageUrl
       ?'<img src="'+esc(item.firstImageUrl)+'" loading="lazy" decoding="async" alt="">'
       :'<div class="empty">'+(item.imageLoaded
@@ -550,7 +637,9 @@ function renderCards(){
           '<input class="master" type="file" accept="image/jpeg,image/png,image/webp,image/tiff,.jpg,.jpeg,.png,.webp,.tif,.tiff" aria-label="'+(item.converted?'Upload replacement master artwork (optional)':'Upload master artwork')+'">'+
           '<button class="btn '+(item.converted?'reconvert':'primary')+' convert" type="button">'+(item.converted?'Reconvert listing':'Upload artwork & convert')+'</button>'+
           '<button class="btn queue-remove" type="button" hidden>Remove from queue</button>'+
+          '<button class="btn again" type="button" hidden>Try again</button>'+
           '<button class="btn restore" type="button" hidden>Restore old version</button>'+
+          (item.converted?'':'<button class="btn preview-changes" type="button">Preview changes</button>')+
           '<div class="progress"><span></span></div>'+
           '<div class="cardstatus '+(item.converted?'ok':'')+'">'+(item.converted?'Linked to '+esc(item.artworkId)+' · Silvia variants active.'+(item.reconversionCount?' · Reconverted '+item.reconversionCount+' time(s).':''):'Select the master artwork that belongs to this listing.')+'</div>'+
         '</div>'+
@@ -563,6 +652,14 @@ function renderCards(){
        const status=card.querySelector('.cardstatus');
        status.className='cardstatus bad';status.textContent=String(error.message||error);
       });
+    });
+    card.querySelector('.preview-changes')?.addEventListener('click',()=>void showPreview(item));
+    card.querySelector('.again').addEventListener('click',()=>{
+      const button=card.querySelector('.again');button.disabled=true;
+      tryAgain(item,card).catch(error=>{
+       const status=card.querySelector('.cardstatus');
+       status.className='cardstatus bad';status.textContent=String(error.message||error);
+      }).finally(()=>{button.disabled=false;});
     });
     card.querySelector('.restore').addEventListener('click',()=>{
       restoreListing(item,card).catch(error=>{
@@ -577,6 +674,7 @@ function renderCards(){
      else queuePreview(item);
     }
   }
+  paintProgress();
 }
 
 async function reconvertListing(item,card){
@@ -824,6 +922,7 @@ async function loadListings(){
     });
     renderCards();
     void refreshConversionQueue().then(refreshProgress);
+    void loadOrderCounts();
   }catch(error){
     listStatus.className='status bad';
     listStatus.textContent=String(error.message||error);
@@ -833,6 +932,9 @@ async function loadListings(){
 }
 
 search.addEventListener('input',renderCards);
+// What converter-bulk-client.js uses from this page.
+window.ConverterPage={listings:()=>listingData,busy:id=>['working'].includes(groupOf({listingId:id})),withSetupSlot,requestJsonRetry,putFile,launchWorkerIfOffline,
+ preview:showPreview,refresh:refreshProgress};
 refresh.addEventListener('click',loadListings);
 refreshWorker();
 loadListings();
@@ -840,6 +942,7 @@ setInterval(refreshWorker,12000);
 setInterval(()=>{void refreshConversionQueue()},5000);
 setInterval(()=>{void refreshProgress()},8000);
 </script>
+<script type="module" src="/assets/converter-bulk-client.js"></script>
 </body>
 </html>`;
 }

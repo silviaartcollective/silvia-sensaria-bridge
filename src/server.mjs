@@ -540,6 +540,8 @@ async function cachedConverterListingPreview(session,listingId){
   accessToken:session.accessToken
  }).then(images=>{
   const value={firstImageUrl:firstListingImageUrl(images[0]),imageCount:images.length,imageError:null};
+  // The first photos, small, for comparing artworks with them; not sent to the page.
+  Object.defineProperty(value,'photoUrls',{value:images.slice(0,3).map(image=>String(image?.url_570xN||image?.url_fullxfull||'')),enumerable:false});
   converterPreviewCache.set(key,{value,expiresAt:Date.now()+CONVERTER_PREVIEW_TTL_MS});
   return value;
  }).catch(error=>{
@@ -3130,6 +3132,34 @@ async function queueConverterAfterCrop(artworkId,cropJobId){
   void runPendingListingConversions();
  }catch(error){console.warn('[Etsy converter] queueing '+artworkId+' after its crops:',error.message)}
 }
+let converterOrderCountCache={at:0,counts:null};
+async function converterOrderCounts(){
+ if(converterOrderCountCache.counts&&Date.now()-converterOrderCountCache.at<5*60*1000)return converterOrderCountCache.counts;
+ const counts={};
+ for(const order of (await listOrders()).orders)for(const item of order.items||[])
+  if(item.listingId&&!/^SAC\d+-/i.test(String(item.sku||''))){
+   const row=counts[item.listingId]||={orders:0,open:0};row.orders++;if(!order.shipped)row.open++;
+  }
+ converterOrderCountCache={at:Date.now(),counts};
+ return counts;
+}
+async function converterPreview(listingId,{width,height}){
+ const session=await getEtsySession(),auth={keystring:session.keystring,sharedSecret:session.sharedSecret,accessToken:session.accessToken};
+ const listing=await activeOrDraftShopListing(session,listingId);
+ if(!listing)throw Error('The Etsy listing is no longer active or draft.');
+ const [inventory,shipping,map]=await Promise.all([getListingInventory({listingId,...auth}),cachedConverterShippingProfiles(session),loadListingConverterMap()]);
+ const entry=map.listings[String(listingId)],saved=entry?.artworkId?await loadArtworkManifest(entry.artworkId).catch(()=>null):null;
+ const known=saved?.status==='ready'?saved:width&&height?{orientation:width===height?'square':width>height?'landscape':'portrait',master:{width,height}}:null;
+ const next=buildOwnSilviaInventory({artworkId:'SAC0000',catalog:products,readinessStateId:Number(listing.readiness_state_id)||readinessStateFromInventory(inventory)||1,
+  defaultQuantity:999,orientation:known?listingLayoutForManifest(known):'portrait'});
+ const rows=(source,rename)=>enabledInventoryProducts(source).map(product=>({sku:rename(String(product.sku||'')),
+  options:(product.property_values||[]).map(value=>(value.values||[]).join(' ')).join(' · '),price:moneyAmount(product.offerings.find(o=>o.is_enabled)?.price)}));
+ const profiles=shipping.results||shipping||[],titleOf=profile=>String(profile?.title||'');
+ return {listingId,title:String(listing.title||''),artworkId:entry?.artworkId||null,shapeKnown:Boolean(known),
+  before:rows(inventory,sku=>sku),after:rows(next,sku=>sku.replace('SAC0000',entry?.artworkId||'SAC····')),
+  shippingBefore:titleOf(profiles.find(p=>Number(p.shipping_profile_id)===Number(listing.shipping_profile_id)))||'Not set',
+  shippingAfter:titleOf(profiles.find(p=>titleOf(p).trim()===String(shippingProfileDefaults.title||'').trim()))||'Unchanged'};
+}
 // The master of a reserved listing is in R2 and is the file last chosen for it:
 // a replaced file has the same name in R2 until the new one arrives.
 async function converterMasterUploaded(manifest){
@@ -3903,7 +3933,8 @@ const server = http.createServer(async (req, res) => {
     res.end(js);return;
   }
   // The photo organizer is shared with Daily Listings.
-  if(mockupUrl.pathname==='/assets/mockup-generator-client.js'||mockupUrl.pathname==='/assets/photo-organizer-client.js'){
+  if(['/assets/mockup-generator-client.js','/assets/photo-organizer-client.js','/assets/converter-bulk-client.js','/assets/converter-match-worker.js',
+     '/assets/artwork-match.mjs'].includes(mockupUrl.pathname)){
     if(!requireAdminApi(req,res))return;
     const js=readFileSync(new URL('.'+mockupUrl.pathname.slice('/assets'.length),import.meta.url));
     res.writeHead(200,{'content-type':'text/javascript; charset=utf-8',
@@ -6608,6 +6639,40 @@ const server = http.createServer(async (req, res) => {
   }
 
   // Preview images are fetched only when a card scrolls into view.
+  // One of a listing's first three photos, small, passed through from Etsy.
+  if(req.method==='GET'&&url.pathname==='/api/listing-converter/photo'){
+    if(!requireAdminApi(req,res))return;
+    const listingId=Number(url.searchParams.get('listingId')),index=Number(url.searchParams.get('index')||0);
+    if(!Number.isSafeInteger(listingId)||listingId<=0||![0,1,2].includes(index))return sendJson(res,400,{ok:false,error:'A valid listing and photo number are required.'});
+    try{
+      const {photoUrls=[]}=await cachedConverterListingPreview(await getEtsySession(),listingId);
+      if(!photoUrls[index])return sendJson(res,404,{ok:false,error:'No such photo.'});
+      const source=new URL(photoUrls[index]);
+      if(source.protocol!=='https:'||!/(^|\.)etsystatic\.com$/.test(source.hostname))throw Error('unexpected photo address');
+      const photo=await fetch(source,{signal:AbortSignal.timeout(20000)});
+      const type=String(photo.headers.get('content-type')||'');
+      if(!photo.ok||!/^image\/(jpeg|png|webp|gif)/.test(type)||Number(photo.headers.get('content-length')||0)>4e6)throw Error('HTTP '+photo.status);
+      const body=Buffer.from(await photo.arrayBuffer());
+      if(body.length>4e6)throw Error('photo too large');
+      res.writeHead(200,{'content-type':type,'content-length':body.length,'cache-control':'private, max-age=86400','x-content-type-options':'nosniff'});
+      return res.end(body);
+    }catch(error){return sendJson(res,502,{ok:false,error:'Etsy photo unavailable: '+String(error?.message||error).slice(0,160)})}
+  }
+  // What a conversion would change, without changing anything.
+  if(req.method==='GET'&&url.pathname==='/api/listing-converter/preview'){
+    if(!requireAdminApi(req,res))return;
+    try{
+      const listingId=Number(url.searchParams.get('listingId'));
+      if(!Number.isSafeInteger(listingId)||listingId<=0)throw Error('A valid Etsy listing ID is required.');
+      return sendJson(res,200,{ok:true,...await converterPreview(listingId,{width:Number(url.searchParams.get('width'))||0,height:Number(url.searchParams.get('height'))||0})});
+    }catch(error){return sendJson(res,400,{ok:false,error:error?.message||String(error)})}
+  }
+  // Orders in the app per listing, still under an old SKU.
+  if(req.method==='GET'&&url.pathname==='/api/listing-converter/order-counts'){
+    if(!requireAdminApi(req,res))return;
+    try{return sendJson(res,200,{ok:true,counts:await converterOrderCounts()})}
+    catch(error){return sendJson(res,500,{ok:false,error:error?.message||String(error)})}
+  }
   if (req.method==='GET' && url.pathname==='/api/listing-converter/listing-image'){
     if(!requireAdminApi(req,res))return;
     const listingId=Number(url.searchParams.get('listingId'));
