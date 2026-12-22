@@ -1,10 +1,10 @@
 // Many artworks at once: the app suggests the listing each belongs to, the
 // operator says which are right, and one button starts them all. After an
 // upload the server goes on by itself (converter-progress.mjs).
-import { artworkShape, rankMatches, PHOTO_SIDE } from '/assets/artwork-match.mjs';
+import { artworkShape, judgeMatch, PHOTO_SIDE } from '/assets/artwork-match.mjs';
 
 const page = window.ConverterPage, $ = id => document.getElementById(id);
-const rows = new Map(); // id -> { id, file, thumb, shape, scores, ranked, likely, listingId, confirmed, state, note }
+const rows = new Map(); // id -> { id, file, thumb, shape, scores, otherScores, ranked, likely, listingId, takenId, confirmed, state, note }
 let nextId = 1, uploading = 0;
 const node = (tag, className, text) => { const element = document.createElement(tag); if (className) element.className = className; if (text !== undefined) element.textContent = text; return element; };
 const listing = id => page.listings().find(item => Number(item.listingId) === Number(id));
@@ -27,7 +27,7 @@ async function addFiles(files) {
   const images = [...files].filter(file => /\.(jpe?g|png|webp|tiff?)$/i.test(file.name)), skipped = files.length - images.length, added = [];
   for (const file of images) {
     if ([...rows.values()].some(row => row.file.name === file.name && row.file.size === file.size)) continue;
-    const row = { id: nextId++, file, scores: {}, ranked: [], likely: false, listingId: null, confirmed: false, state: 'reading', note: 'Reading the picture…' };
+    const row = { id: nextId++, file, scores: {}, otherScores: {}, ranked: [], likely: false, listingId: null, confirmed: false, state: 'reading', note: 'Reading the picture…' };
     rows.set(row.id, row); added.push(row);
   }
   render();
@@ -41,36 +41,50 @@ async function addFiles(files) {
   await compare(added.filter(row => row.shape));
 }
 
+const SHOPS = { SAC: 'Silvia', JAC: 'Japandi' };
+// "SAC0013 - 13.jpeg" in the Japandi app is probably the other shop's artwork.
+function otherShop(name) {
+  const found = /^(SAC|JAC)\d{3,}/i.exec(name), prefix = found?.[1].toUpperCase();
+  return prefix && prefix !== page.skuPrefix ? ' The file name starts with ' + found[0].toUpperCase() + ', a ' + SHOPS[prefix] + ' number: is it for that shop?' : '';
+}
 async function compare(added) {
-  const listings = candidates().map(item => item.listingId), total = listings.length;
-  if (!added.length || !total) { render(); return; }
+  await score(added, candidates(), 'scores', 'Comparing with listing photos… ');
+  // No clear match: is it on a listing that is already converted or in progress?
+  const open = new Set(candidates().map(item => item.listingId)), unmatched = added.filter(row => judgeMatch(row.scores).kind !== 'match');
+  await score(unmatched, page.listings().filter(item => !open.has(item.listingId)), 'otherScores', 'Comparing with converted listings… ');
+  for (const row of added) {
+    if (row.state !== 'choose' || row.listingId) continue;
+    const found = judgeMatch(row.scores, row.otherScores), taken = found.kind === 'taken' && listing(found.takenId);
+    Object.assign(row, { ranked: found.ranked, likely: found.kind === 'match', listingId: found.listingId, takenId: taken ? found.takenId : null });
+    row.note = found.kind === 'match' ? 'Looks right. Check it, then tick the box.'
+      : taken ? 'This artwork looks like it is already on this listing' + (taken.artworkId ? ' (' + taken.artworkId + ')' : '') + ', which is ' + (taken.converted ? 'converted' : 'being converted') + '. Nothing to do here: remove it. To replace that listing\'s artwork, use Reconvert on its card below.'
+      : 'No clear match among the unconverted listings.' + otherShop(row.file.name) + ' Find its listing below, or remove it.';
+  }
+  render();
+}
+async function score(added, targets, field, label) {
+  const listings = targets.map(item => item.listingId), total = listings.length;
+  if (!added.length || !total) return;
   const artworks = added.map(row => ({ id: row.id, shape: row.shape }));
   let done = 0, failed = 0;
-  const show = () => { $('bulk-status').textContent = done < total ? 'Comparing with listing photos… ' + done + ' of ' + total : failed ? failed + ' listing(s) could not be compared because their photos did not load. You can still choose them yourself.' : ''; };
+  const show = () => { $('bulk-status').textContent = done < total ? label + done + ' of ' + total : failed ? failed + ' listing(s) could not be compared because their photos did not load. You can still choose them yourself.' : ''; };
   show();
   const lanes = Array.from({ length: Math.min(3, total, navigator.hardwareConcurrency || 2) }, () => new Worker('/assets/converter-match-worker.js', { type: 'module' }));
   await Promise.all(lanes.map(worker => new Promise(resolve => {
     const next = () => { const listingId = listings.shift(); if (!listingId) { worker.terminate(); resolve(); return; } worker.postMessage({ listingId, artworks }); };
     worker.onmessage = ({ data }) => {
       done++; if (data.error) failed++;
-      for (const row of added) row.scores[data.listingId] = data.scores[row.id] || 0;
+      for (const row of added) row[field][data.listingId] = data.scores[row.id] || 0;
       show(); next();
     };
     worker.onerror = () => { worker.terminate(); resolve(); };
     next();
   })));
-  for (const row of added) {
-    Object.assign(row, rankMatches(row.scores));
-    if (row.state !== 'choose' || row.listingId) continue;
-    if (row.ranked.length) { row.listingId = row.ranked[0].listingId; row.note = row.likely ? 'Looks right. Check it, then tick the box.' : 'Not sure. Check the picture or choose another listing.'; }
-    else row.note = 'No listing looks like this one. Choose it yourself, or remove it.';
-  }
-  render();
 }
 
 const taken = row => [...rows.values()].some(other => other !== row && other.confirmed && Number(other.listingId) === Number(row.listingId) && other.state !== 'failed');
 function choose(row, listingId) {
-  row.listingId = listingId; row.confirmed = false;
+  row.listingId = listingId; row.takenId = null; row.confirmed = false;
   row.note = listingId ? 'Check that both pictures show the same artwork, then tick the box.' : 'Choose its listing.';
   renderRow(row); renderBar();
 }
@@ -80,19 +94,19 @@ function photoBox(listingId, small) {
   return image;
 }
 function renderRow(row) {
-  const old = $('bulk-row-' + row.id), box = node('div', 'bulk-row ' + row.state + (row.confirmed ? ' confirmed' : '')), item = row.listingId && listing(row.listingId);
+  const old = $('bulk-row-' + row.id), box = node('div', 'bulk-row ' + row.state + (row.confirmed ? ' confirmed' : '')), item = row.listingId && listing(row.listingId), shown = item || (row.takenId && listing(row.takenId));
   box.id = 'bulk-row-' + row.id;
   const art = node('div', 'bulk-art');
   if (row.thumb) { const image = node('img', 'bulk-photo'); image.src = row.thumb; image.alt = 'Your artwork'; art.append(image); } else art.append(node('div', 'bulk-photo empty', 'No preview'));
   art.append(node('div', 'meta', row.file.name));
   const match = node('div', 'bulk-match');
-  if (item) { match.append(photoBox(item.listingId)); const link = node('a', 'meta', item.title); link.href = 'https://www.etsy.com/listing/' + item.listingId; link.target = '_blank'; link.rel = 'noopener noreferrer'; match.append(link); }
+  if (shown) { match.append(photoBox(shown.listingId)); const link = node('a', 'meta', shown.title); link.href = 'https://www.etsy.com/listing/' + shown.listingId; link.target = '_blank'; link.rel = 'noopener noreferrer'; match.append(link); }
   else match.append(node('div', 'bulk-photo empty', 'No listing chosen'));
   const side = node('div', 'bulk-side');
   side.append(node('div', 'cardstatus' + (row.state === 'failed' ? ' bad' : row.state === 'sent' ? ' ok' : row.likely ? '' : ' warn'), row.note));
   if (['choose', 'failed'].includes(row.state)) {
     const others = row.ranked.filter(found => found.listingId !== Number(row.listingId));
-    if (others.length) { const strip = node('div', 'bulk-others'); strip.append(node('span', 'meta', 'Or:')); for (const found of others) { const button = node('button', 'bulk-other'); button.type = 'button'; button.title = listing(found.listingId)?.title || ''; button.append(photoBox(found.listingId, true)); button.addEventListener('click', () => choose(row, found.listingId)); strip.append(button); } side.append(strip); }
+    if (others.length) { const strip = node('div', 'bulk-others'); strip.append(node('span', 'meta', item ? 'Or:' : 'Closest, but probably not:')); for (const found of others) { const button = node('button', 'bulk-other'); button.type = 'button'; button.title = listing(found.listingId)?.title || ''; button.append(photoBox(found.listingId, true)); button.addEventListener('click', () => choose(row, found.listingId)); strip.append(button); } side.append(strip); }
     const input = node('input', 'search'); input.placeholder = 'Find by title or listing number'; input.setAttribute('list', 'bulk-listings'); input.setAttribute('aria-label', 'Listing for ' + row.file.name);
     input.addEventListener('change', () => { const id = Number(/#(\d+)\s*$/.exec(input.value)?.[1] || (/^\d+$/.test(input.value.trim()) ? input.value.trim() : 0)); if (candidates().some(found => Number(found.listingId) === id)) choose(row, id); else { row.note = 'That is not an unconverted listing.'; renderRow(row); } });
     side.append(input);

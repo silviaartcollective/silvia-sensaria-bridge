@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import sharp from 'sharp';
-import { photoTable, artworkShape, matchScore, rankMatches, PHOTO_SIDE } from '../src/artwork-match.mjs';
+import { photoTable, artworkShape, matchScore, rankMatches, judgeMatch, PHOTO_SIDE } from '../src/artwork-match.mjs';
 import { renderListingConverterPage } from '../src/listing-converter-page.mjs';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
@@ -33,6 +33,17 @@ test('two listings that look the same are not called likely', () => {
   assert.equal(rankMatches({ 1: 0.97, 2: 0.96 }).likely, false);
   assert.equal(rankMatches({ 1: 0.97, 2: 0.7 }).likely, true);
   assert.deepEqual(rankMatches({ 1: 0.4 }), { ranked: [], likely: false });
+});
+
+test('a weak match is not put forward, and an artwork on a converted listing is recognised', () => {
+  // Scores of real soft landscapes: everything looks a little alike.
+  assert.equal(judgeMatch({ 1: 0.92, 2: 0.86, 3: 0.85 }).listingId, null);
+  assert.equal(judgeMatch({ 1: 0.92, 2: 0.86, 3: 0.85 }).kind, 'unclear');
+  assert.deepEqual([judgeMatch({ 1: 1, 2: 0.94 }).kind, judgeMatch({ 1: 1, 2: 0.94 }).listingId], ['match', 1]);
+  const taken = judgeMatch({ 1: 0.92, 2: 0.86 }, { 8: 1, 9: 0.9 });
+  assert.deepEqual([taken.kind, taken.listingId, taken.takenId], ['taken', null, 8]);
+  assert.equal(judgeMatch({ 1: 0.95 , 2: 0.94 }, { 8: 0.96, 9: 0.5 }).kind, 'unclear');
+  assert.deepEqual([judgeMatch({}).kind, judgeMatch({}).listingId], ['unclear', null]);
 });
 
 test('the rendered page script is valid, and the bulk part only starts what was ticked', () => {
