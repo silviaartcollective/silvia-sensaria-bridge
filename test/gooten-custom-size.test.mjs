@@ -47,8 +47,10 @@ test('reads beyond a full first page, including APIs that number their first pag
       const u = new URL(url);
       const page = Number(u.searchParams.get('page') ?? start);
       calls.push(page);
-      assert.equal(u.searchParams.get('pageSize'), '50');
-      return Response.json({ ProductVariants: page === start ? small : page === start + 1 ? [big] : [] });
+      assert.equal(u.searchParams.get('all'), 'true');
+      if (u.searchParams.has('page')) assert.equal(u.searchParams.get('pageSize'), '50');
+      else assert.equal(u.searchParams.has('pageSize'), false);
+      return Response.json({ TotalCount: 51, ProductVariants: page === start ? small : page === start + 1 ? [big] : [] });
     } });
     assert.equal(result.length, 51);
     assert.equal(result.at(-1).Sku, big.Sku);
@@ -66,7 +68,7 @@ test('a lookup gets the 40x60 black frame on a later page, selects partner prici
       if (id === 702) assert.fail('non-wall-art product should be skipped');
       const vs = id === 700 ? page === 1 ? small : [big, excluded]
         : id === 701 ? [wrap] : [variant('small-wrap', '30x40', 'Black')];
-      return Response.json({ ProductVariants: vs });
+      return Response.json({ ProductVariants: vs, ...(id === 700 ? { TotalCount: 52 } : {}) });
     } }),
     getGootenShippingOptions: async ({ items }) => {
       const sku = items[0].SKU; quoted.push(sku);
@@ -141,7 +143,7 @@ test('a repeating full page is an incomplete API response, never a complete cata
   let calls = 0;
   await assert.rejects(listGootenVariants(700, { fetchImpl: async () => {
     calls++;
-    return Response.json({ ProductVariants: small });
+    return Response.json({ ProductVariants: small, HasMore: true });
   } }), /repeated a SKU page/);
   assert.equal(calls, 3);
 }));
@@ -187,7 +189,7 @@ test('a valid earlier page survives a later failed page as a provisional quote',
     listGootenProducts: async () => [products[1]],
     listGootenVariants: (id, options) => listGootenVariants(id, { ...options, fetchImpl: async url => {
       const page = Number(new URL(url).searchParams.get('page') ?? 1);
-      return page === 1 ? Response.json({ ProductVariants: [big, ...small.slice(1)] })
+      return page === 1 ? Response.json({ ProductVariants: [big, ...small.slice(1)], TotalCount: 51 })
         : Response.json({ message: 'page unavailable' }, { status: 400 });
     } }),
     getGootenShippingOptions: async ({ items }) => rate(items[0].SKU)
@@ -198,7 +200,7 @@ test('a valid earlier page survives a later failed page as a provisional quote',
   assert.match(result.reason, /page unavailable/);
 }));
 
-test('a provider refusing the paginated request still yields known SKUs through the original all-variants query', async () => withRecipe(async () => {
+test('the working all-variants query succeeds without unsupported pagination or provisional status', async () => withRecipe(async () => {
   const calls = [];
   const deps = {
     listGootenProducts: async () => [products[1]],
@@ -212,9 +214,9 @@ test('a provider refusing the paginated request still yields known SKUs through 
     getGootenShippingOptions: async ({ items }) => rate(items[0].SKU)
   };
   const result = (await scanGootenComparisonRows({ rows: [row], countryCode: 'US', deps })).get(key);
-  assert.deepEqual(calls, ['50', null]);
+  assert.deepEqual(calls, [null]);
   assert.equal(result.totalUsd, 218);
-  assert.equal(result.meta.scanIncomplete, true);
+  assert.equal(result.meta.scanIncomplete, false);
 }));
 
 test('malformed variants cannot discard valid variants on the same page', async () => withRecipe(async () => {
@@ -223,6 +225,52 @@ test('malformed variants cannot discard valid variants on the same page', async 
   }), error => {
     assert.match(error.message, /entries without a SKU/);
     assert.equal(error.partialVariants[0].Sku, big.Sku);
+    return true;
+  });
+}));
+
+test('the live catalog contract returns all 16 regular framed sizes and a definitive unsupported-size result for 40x60', async () => withRecipe(async () => {
+  const sizes = ['8x10','11x14','12x12','12x16','12x18','16x16','16x20','16x24','18x24','20x20','20x24','24x24','24x30','24x36','30x30','30x40'];
+  const variants = sizes.flatMap(size => ['Black', 'White', 'Walnut'].map(color => variant(size + color, size, color)));
+  let calls = 0;
+  const deps = {
+    listGootenProducts: async () => [products[0]],
+    listGootenVariants: (id, options) => listGootenVariants(id, { ...options, fetchImpl: async url => {
+      calls++;
+      const q = new URL(url).searchParams;
+      return q.has('pageSize') || q.has('page') ? Response.json({ message: 'VALIDATION_ERROR' }, { status: 400 })
+        : Response.json({ ProductVariants: variants });
+    } })
+  };
+  const result = (await scanGootenComparisonRows({ rows: [row], countryCode: 'US', deps })).get(key);
+  assert.equal(calls, 1);
+  assert.equal(result.status, 'unsupported-size');
+  assert.equal(result.meta.scanIncomplete, false);
+  assert.deepEqual(result.meta.availableSizes, sizes);
+  assert.match(result.reason, /30x40/);
+  assert.doesNotMatch(result.reason, /VALIDATION_ERROR/);
+}));
+
+test('a large unpaginated catalog is not capped at 50 variants', async () => withRecipe(async () => {
+  const variants = [...small, ...small.map(v => ({ ...v, Sku: v.Sku + '-second' })), big];
+  const result = await listGootenVariants(700, { fetchImpl: async url => {
+    const q = new URL(url).searchParams;
+    assert.equal(q.has('page'), false);
+    assert.equal(q.has('pageSize'), false);
+    return Response.json({ ProductVariants: variants });
+  } });
+  assert.equal(result.length, 101);
+  assert.equal(result.at(-1).Sku, big.Sku);
+}));
+
+test('an explicitly truncated catalog still cannot become a definitive unsupported size', async () => withRecipe(async () => {
+  await assert.rejects(listGootenVariants(700, { fetchImpl: async url => {
+    const q = new URL(url).searchParams;
+    return q.has('page') ? Response.json({ message: 'VALIDATION_ERROR' }, { status: 400 })
+      : Response.json({ ProductVariants: small, TotalCount: 51 });
+  }}), error => {
+    assert.match(error.message, /VALIDATION_ERROR/);
+    assert.equal(error.partialVariants.length, 50);
     return true;
   });
 }));

@@ -55,54 +55,64 @@ export async function listGootenProducts({ countryCode = 'US', currencyCode = 'U
 }
 
 export async function listGootenVariants(productId, { countryCode = 'US', currencyCode = 'USD', fetchImpl } = {}) {
-  // The documented productvariants endpoint is paginated. Start at the
-  // default page so neither zero-based nor one-based numbering skips SKUs.
-  const pageSize = 50;
+  // Gooten's SDK uses the unpaginated all=true request for all orderable
+  // variants in a region. The live v5 API accepts it but rejects paging
+  // parameters for these products (HTTP 400 VALIDATION_ERROR).
+  // Only paginate if the response explicitly says it is incomplete.
+  const query = { productId, countryCode, currencyCode, languageCode: 'en', all: true };
   const variants = new Map();
-  let firstPage = '';
+  function readBatch(payload) {
+    const batch = payload?.ProductVariants;
+    if (!Array.isArray(batch)) {
+      throw new ProviderApiError(PROVIDER, 'malformed-response', 'Gooten productvariants returned no SKU list.');
+    }
+    const valid = batch.filter(v => typeof v?.Sku === 'string' && v.Sku.trim());
+    for (const variant of valid) variants.set(variant.Sku, variant);
+    if (valid.length !== batch.length) {
+      throw new ProviderApiError(PROVIDER, 'malformed-response', 'Gooten productvariants returned ' + (batch.length - valid.length) + ' entries without a SKU.');
+    }
+    return batch;
+  }
+  const totalCount = payload => {
+    const value = payload?.TotalCount ?? payload?.Pagination?.TotalCount;
+    return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  };
+  const hasMore = payload => payload?.HasMore ?? payload?.Pagination?.HasMore;
   try {
-    for (let page = 0; page <= 100; page++) {
-      const payload = await gootenRequest('productvariants', { fetchImpl, query: {
-        productId, countryCode, currencyCode, languageCode: 'en',
-        all: true, pageSize, page: page || undefined
-      } });
-      const batch = payload?.ProductVariants;
-      if (!Array.isArray(batch)) {
-        throw new ProviderApiError(PROVIDER, 'malformed-response', 'Gooten productvariants returned no SKU list.');
+    const initial = await gootenRequest('productvariants', { fetchImpl, query });
+    const first = readBatch(initial);
+    let total = totalCount(initial);
+    // With no pagination indicators, the documented all-variants response
+    // is complete. Do not turn a successful catalog read into a paging error.
+    if (hasMore(initial) !== true && (total === null || total <= variants.size)) {
+      return [...variants.values()];
+    }
+    if (!first.length) throw new ProviderApiError(PROVIDER, 'malformed-response', 'Gooten indicated more variants but returned an empty SKU list.');
+    const pageSize = first.length;
+    let expectedMore = hasMore(initial) === true;
+    for (let page = 1; page <= 100; page++) {
+      const payload = await gootenRequest('productvariants', { fetchImpl, query: { ...query, pageSize, page } });
+      const countBefore = variants.size;
+      const batch = readBatch(payload);
+      const reported = totalCount(payload);
+      if (reported !== null) total = Math.max(total ?? 0, reported);
+      if (total !== null && variants.size >= total && hasMore(payload) !== true) return [...variants.values()];
+      if (page === 1 && batch.length && variants.size === countBefore && batch.length === first.length) continue;
+      if (!batch.length || hasMore(payload) === false || (hasMore(payload) !== true && batch.length < pageSize)) {
+        if ((total !== null && variants.size < total) || hasMore(payload) === true || (!batch.length && expectedMore)) {
+          throw new ProviderApiError(PROVIDER, 'malformed-response', 'Gooten returned fewer variants than the reported catalog total.');
+        }
+        return [...variants.values()];
       }
-      const valid = batch.filter(v => typeof v?.Sku === 'string' && v.Sku.trim());
-      if (valid.length !== batch.length) {
-        for (const variant of valid) variants.set(variant.Sku, variant);
-        throw new ProviderApiError(PROVIDER, 'malformed-response', 'Gooten productvariants returned ' + (batch.length - valid.length) + ' entries without a SKU.');
-      }
-      if (!batch.length) return [...variants.values()];
-      const fingerprint = JSON.stringify(batch.map(v => v.Sku).sort());
-      if (page === 0) firstPage = fingerprint;
-      if (page === 1 && fingerprint === firstPage) continue;
-      const previousCount = variants.size;
-      for (const variant of batch) variants.set(variant.Sku, variant);
-      if (variants.size === previousCount) {
+      expectedMore = hasMore(payload) === true;
+      if (variants.size === countBefore) {
         throw new ProviderApiError(PROVIDER, 'malformed-response', 'Gooten repeated a SKU page; catalog completeness could not be verified.');
       }
-      if (batch.length < pageSize) return [...variants.values()];
     }
     throw new ProviderApiError(PROVIDER, 'malformed-response', 'Gooten SKU pages exceeded the catalog scan limit.');
   } catch (error) {
-    // A later page can fail after an earlier page returned usable SKUs.
-    // The caller can quote those known variants and flag the scan incomplete.
-    // Some accounts/API versions reject pagination. Retry the original
-    // all-variants query if no usable page was returned. Keep the quotes
-    // possible from that response, but don't call the scan complete.
-    if (!variants.size && ['bad-request', 'malformed-response', 'api-unavailable', 'not-found'].includes(error.kind)) {
-      try {
-        const legacy = await gootenRequest('productvariants', { fetchImpl, query: {
-          productId, countryCode, currencyCode, languageCode: 'en', all: true
-        } });
-        if (Array.isArray(legacy?.ProductVariants)) {
-          for (const v of legacy.ProductVariants) if (typeof v?.Sku === 'string' && v.Sku.trim()) variants.set(v.Sku, v);
-        }
-      } catch { /* Retain the original error and any known variants. */ }
-    }
+    // Keep valid SKUs from an explicitly incomplete/failed response as
+    // provisional quotes, without claiming an unsupported size.
     error.partialVariants = [...variants.values()];
     throw error;
   }
