@@ -1,6 +1,5 @@
 import sharp from 'sharp';
 import {
-  getPrintifyVariants,
   createPrintifyPricingDraft,
   getPrintifyPricingDraft,
   deletePrintifyPricingDraft,
@@ -9,12 +8,9 @@ import {
 } from './printify.mjs';
 import {
   scanPrintifyComparisonRows,
-  invalidatePrintifyCatalogCache
+  getCachedPrintifyVariants as getPrintifyVariants
 } from './printify-comparison.mjs';
-import {
-  savePrintifyCostLibrary,
-  resetPrintifyCostLibraryCache
-} from './printify-cost-store.mjs';
+import { savePrintifyCostLibrary } from './printify-cost-store.mjs';
 
 const DRAFT_PREFIX = '[PRIVATE PRICE CHECK — NOT FOR SALE]';
 // One capture at a time; a lookup that arrives meanwhile waits for it and
@@ -124,7 +120,8 @@ async function createUnpublished(payload, getImageId) {
 // The costs of every variant of a product in the Printify shop.
 function variantCosts(product, target) {
   return (product?.variants || [])
-    .filter(v => Number.isSafeInteger(safeNumber(v?.cost)) && Number(v.cost) >= 0)
+    .filter(v => Number.isSafeInteger(safeNumber(v?.cost)) && Number(v.cost) > 0 &&
+      Number.isSafeInteger(safeNumber(v?.id)) && Number(v.id) > 0)
     .map(v => ({
       blueprintId: target.blueprintId,
       providerId: target.providerId,
@@ -165,9 +162,9 @@ async function captureCosts({
       productCode: product, size,
       finish: product === 'FC' ? frame : '—'
     };
-    const current = await scanPrintifyComparisonRows({
-      rows: [row], countryCode: country, fresh: true
-    });
+    // Reuse the successful catalog calls, but read prices again inside the
+    // capture queue in case a concurrent lookup has already saved them.
+    const current = await scanPrintifyComparisonRows({ rows: [row], countryCode: country });
     const record = [...current.values()][0] || null;
     const offers = Array.isArray(record?.meta?.offers) ? record.meta.offers : [];
     const pairs = new Map();
@@ -176,7 +173,8 @@ async function captureCosts({
       if (!Number.isFinite(Number(offer.blueprintId)) ||
           !Number.isFinite(Number(offer.providerId))) continue;
       const key = `${offer.blueprintId}|${offer.providerId}`;
-      if (!pairs.has(key)) pairs.set(key, offer);
+      if (!pairs.has(key)) pairs.set(key, { ...offer, wanted: new Set() });
+      if (offer.variantId != null) pairs.get(key).wanted.add(Number(offer.variantId));
     }
     const targetCount = pairs.size;
     const targets = [...pairs.values()].slice(0, limit);
@@ -202,29 +200,34 @@ async function captureCosts({
         if (!draft?.id) {
           throw new Error('Printify did not return a draft product ID');
         }
-        // Some Printify shops populate product costs after the POST responds.
-        // Re-fetch the private draft before deciding a variant is unavailable.
-        let pricedDraft = draft;
-        for (let attempt = 0; attempt < 3; attempt++) {
-          const pricesReturned = Array.isArray(pricedDraft?.variants) &&
-            pricedDraft.variants.some(v => Number.isSafeInteger(safeNumber(v?.cost)));
-          if (pricesReturned) break;
+        // Small sizes can be priced first. Wait for each exact match
+        // from the lookup and retain costs that appeared in earlier reads.
+        const costs = new Map();
+        const collect = product => {
+          for (const price of variantCosts(product, target)) {
+            costs.set(Number(price.variantId), price);
+            target.wanted.delete(Number(price.variantId));
+          }
+        };
+        collect(draft);
+        for (let attempt = 0; attempt < 3 && (!costs.size || target.wanted.size); attempt++) {
           if (attempt) await new Promise(resolve => setTimeout(resolve, 800));
-          pricedDraft = await getPrintifyPricingDraft(draft.id);
+          collect(await getPrintifyPricingDraft(draft.id));
         }
-        const prices = variantCosts(pricedDraft, target);
+        const prices = [...costs.values()];
         if (!prices.length) {
           throw new Error('Printify returned no supplier production costs for the draft');
         }
         // Saved prices are used by every later lookup, so this product and
         // printer is never created again; the test product is deleted below.
         let persisted = false;
-        let persistenceWarning = '';
+        const warnings = [];
+        if (target.wanted.size) warnings.push('Printify did not return all requested variant prices. Retry the lookup.');
         try {
           await savePrintifyCostLibrary(prices);
           persisted = true;
         } catch (error) {
-          persistenceWarning = error?.message || String(error);
+          warnings.push('Unable to save prices. ' + (error?.message || String(error)));
         }
         created.push({
           blueprintId: target.blueprintId,
@@ -232,9 +235,10 @@ async function captureCosts({
           product: target.product,
           printProvider: target.printProvider,
           pricesCaptured: prices.length,
+          missingRequestedPrices: target.wanted.size,
           savedInR2: persisted,
           draftId: String(draft.id),
-          warning: persistenceWarning
+          warning: warnings.join(' ')
         });
       } catch (error) {
         errors.push({
@@ -263,17 +267,16 @@ async function captureCosts({
         }
       }
     }
-    invalidatePrintifyCatalogCache();
-    resetPrintifyCostLibraryCache();
+    const completed = created.filter(item => item.savedInR2 && !item.missingRequestedPrices);
     return {
       ok: true, size, countryCode: country, productCode: product,
       matchingPrintifyOffers: offers.length,
       missingProviderPairsBefore: targetCount,
       attempted: targets.length,
-      captured: created.reduce((n,item)=>n+item.pricesCaptured,0),
+      captured: created.reduce((n,item)=>n+(item.savedInR2 ? item.pricesCaptured : 0),0),
       created, errors,
-      pendingProviderPairsEstimate: Math.max(0,targetCount-created.length),
-      note: 'Each private, unpublished test product was deleted right after its prices were read; the prices are saved for later lookups. Nothing was published or ordered.'
+      pendingProviderPairsEstimate: Math.max(0,targetCount-completed.length),
+      note: 'See each private test product for its price and deletion status. Nothing was published or ordered.'
     };
   }
 }

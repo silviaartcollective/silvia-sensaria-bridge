@@ -577,7 +577,12 @@ export async function lookupCustomSize({
   );
 
   const incompleteProviders=Object.entries(suppliers)
-    .filter(([,record])=>['checking','timed-out'].includes(record?.status))
+    .filter(([key,record]) => ['checking','timed-out'].includes(record?.status) ||
+      (key === 'printify' && (
+        ['error','rate-limited','catalog-scan-error','shipping-error','available-no-live-cost'].includes(record.status) ||
+        record.meta?.scan?.catalogErrors?.length || record.meta?.scan?.unverifiedShipping ||
+        record.meta?.offers?.some(offer => offer.productionUsd == null)
+      )))
     .map(([key])=>key);
   const partial=incompleteProviders.length>0;
 

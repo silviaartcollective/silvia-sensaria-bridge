@@ -3,24 +3,41 @@ import {
   getPrintifyPrintProviders,
   getPrintifyVariants,
   getPrintifyShipping,
+  getPrintifyShippingMethod,
   getPrintifyProducts,
   printifyConfigStatus
 } from './printify.mjs';
 import { loadPrintifyCostLibrary } from './printify-cost-store.mjs';
 
 const CACHE_TTL_MS = 30 * 60 * 1000;
-let catalogCache = null;
-let catalogPromise = null;
+// Cache only reusable API responses. A size, country or failed call must
+// never decide what a different lookup can see for the next 30 minutes.
+const catalogCache = new Map();
+
+function cached(key, load) {
+  const previous = catalogCache.get(key);
+  if (previous && previous.expires > Date.now()) return previous.promise;
+  const entry = { expires: Infinity };
+  entry.promise = Promise.resolve().then(load).then(value => {
+    entry.expires = Date.now() + CACHE_TTL_MS;
+    return value;
+  }, error => {
+    if (catalogCache.get(key) === entry) catalogCache.delete(key);
+    throw error;
+  });
+  catalogCache.set(key, entry);
+  return entry.promise;
+}
 
 function numeric(value) {
-  if (value === null || value === undefined || value === '') return null;
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
 }
 
 function moneyFromCents(value) {
   const n = numeric(value);
-  return n == null ? null : Math.round(n) / 100;
+  return Number.isSafeInteger(n) && n >= 0 ? n / 100 : null;
 }
 
 function compact(value) {
@@ -34,9 +51,10 @@ function compact(value) {
 
 function normalizeSize(value) {
   const text = compact(value)
-    .replace(/inches?|inch|\bin\b|["']/g, '')
+    .replace(/\((?:w|h|width|height)\)/g, '')
+    .replace(/in(?:ch(?:es)?)?\b|["']/g, '')
     .replace(/\s+/g, '');
-  const match = text.match(/(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)/i);
+  const match = text.match(/(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)(?![\d.]|\(?(?:cm|mm))/);
   if (!match) return '';
   const a = Number(match[1]);
   const b = Number(match[2]);
@@ -49,9 +67,10 @@ function normalizeSize(value) {
 function classifyBlueprint(title) {
   const text = compact(title);
   if (!text) return '';
-  if (/framed/.test(text) && /canvas/.test(text)) return 'FC';
-  if (/(?:canvas|stretched[- ]?print|gallery[- ]?wrap)/.test(text) && !/framed/.test(text)) return 'C';
-  if (/(poster|fine art print|art print)/.test(text) && !/framed/.test(text) && !/canvas/.test(text)) return 'P';
+  const framed = /\bframe(?:d|s)?\b/.test(text) && !/\b(?:unframed|no frame|without (?:a )?frame)\b/.test(text);
+  if (/\b(?:totes?|bags?|backpacks?|shoes?|sneakers?|aprons?|pouches?)\b/.test(text)) return '';
+  if (/canvas|stretched[- ]?print|gallery[- ]?wrap/.test(text)) return framed ? 'FC' : 'C';
+  if (/(poster|fine art print|art print)/.test(text) && !framed) return 'P';
   return '';
 }
 
@@ -81,6 +100,7 @@ function finishFamily(value) {
   if (!text || text === '—' || text === '-') return 'none';
   if (/black/.test(text)) return 'black';
   if (/white/.test(text)) return 'white';
+  if (/gold/.test(text)) return 'gold';
   if (/natural|oak|beech|birch/.test(text)) return 'natural';
   if (/brown|dark wood|walnut|espresso|mahogany/.test(text)) return 'brown';
   return text;
@@ -88,12 +108,14 @@ function finishFamily(value) {
 
 function variantFinish(variant, blueprintTitle = '') {
   const options = variant?.options;
-  let value = '';
-  if (options && !Array.isArray(options) && typeof options === 'object') {
-    const found = Object.entries(options).find(([key]) => /color|colour|frame|finish|wood/i.test(key));
-    value = found?.[1] || '';
+  const fields = Object.entries(options || {});
+  const explicit = fields.find(([key]) => /frame.*(colou?r|finish)|^frame$/i.test(key)) ||
+    fields.find(([key]) => /colou?r|finish|wood/i.test(key));
+  for (const value of [explicit?.[1], variant?.title, blueprintTitle]) {
+    const finish = finishFamily(value);
+    if (['black', 'white', 'natural', 'brown', 'gold'].includes(finish)) return finish;
   }
-  return finishFamily(`${value} ${variant?.title || ''} ${blueprintTitle}`);
+  return 'none';
 }
 
 function finishCompatible(row, variant, blueprintTitle) {
@@ -109,45 +131,61 @@ function costMapKey(blueprintId, providerId, variantId) {
 
 async function buildShopCostMap() {
   const map = new Map();
-  let productCount = 0;
-  let warning = '';
+  const products = await getPrintifyProducts(undefined, { signal: AbortSignal.timeout(6000) });
+  for (const product of products) {
+    const blueprintId = Number(product?.blueprint_id);
+    const providerId = Number(product?.print_provider_id);
+    if (!Number.isFinite(blueprintId) || !Number.isFinite(providerId)) continue;
+    for (const variant of product?.variants || []) {
+      const cost = moneyFromCents(variant?.cost);
+      if (!cost || variant?.id == null) continue;
+      map.set(costMapKey(blueprintId, providerId, variant.id), cost);
+    }
+  }
+  return { map, productCount: products.length };
+}
+
+// Index the standard first-item rate separately for each variant and country.
+// Never substitute a cheaper additional-item or another variant's price.
+async function standardRates(blueprintId, providerId) {
+  const rates = new Map();
+  const add = (id, country, amount, currency, handlingTime) => {
+    if (id == null || !country) throw new Error('Invalid Printify shipping route');
+    const cost = String(currency).toUpperCase() === 'USD' ? moneyFromCents(amount) : null;
+    rates.set(id + '|' + String(country).toUpperCase(), { cost, handlingTime });
+  };
+  let response;
   try {
-    const products = await getPrintifyProducts();
-    productCount = products.length;
-    for (const product of products) {
-      const blueprintId = Number(product?.blueprint_id);
-      const providerId = Number(product?.print_provider_id);
-      if (!Number.isFinite(blueprintId) || !Number.isFinite(providerId)) continue;
-      for (const variant of product?.variants || []) {
-        const cost = moneyFromCents(variant?.cost);
-        if (cost == null || variant?.id == null) continue;
-        map.set(costMapKey(blueprintId, providerId, variant.id), cost);
+    response = await getPrintifyShippingMethod(blueprintId, providerId, 'standard');
+  } catch (error) {
+    if (![404, 410].includes(error.status)) throw error;
+    const legacy = await getPrintifyShipping(blueprintId, providerId);
+    if (!Array.isArray(legacy?.profiles)) throw new Error('Invalid Printify shipping profiles');
+    for (const profile of legacy.profiles) {
+      for (const id of profile.variant_ids) {
+        for (const country of profile.countries) {
+          add(id, country, profile.first_item?.cost, profile.first_item?.currency, legacy.handling_time);
+        }
       }
     }
-  } catch (error) {
-    // Never misreport a missing shop ID / missing permissions as an actual
-    // supplier price of $0. Catalog/shipping lookup remains independent.
-    warning = error?.message || String(error);
+    return rates;
   }
-  return { map, warning, productCount };
+  if (!Array.isArray(response?.data)) throw new Error('Invalid Printify standard shipping rates');
+  for (const { attributes } of response.data) {
+    if (attributes.shippingType && attributes.shippingType !== 'standard') continue;
+    const first = attributes.shippingCost?.firstItem;
+    add(attributes.variantId, attributes.country?.code, first?.amount, first?.currency, attributes.handlingTime);
+  }
+  return rates;
 }
 
-function shippingProfileForVariant(shipping, variantId, countryCode) {
-  const profiles = Array.isArray(shipping?.profiles) ? shipping.profiles : [];
-  const id = Number(variantId);
-  const country = String(countryCode || '').toUpperCase();
-  const applicable = profiles.filter(profile =>
-    Array.isArray(profile?.variant_ids) && profile.variant_ids.map(Number).includes(id)
-  );
-  return applicable.find(profile => Array.isArray(profile?.countries) && profile.countries.includes(country)) ||
-    applicable.find(profile => Array.isArray(profile?.countries) && profile.countries.includes('REST_OF_THE_WORLD')) || null;
-}
-
-function shippingCostUsd(profile) {
-  if (!profile) return null;
-  const currency = String(profile?.first_item?.currency || '').toUpperCase();
-  const cost = moneyFromCents(profile?.first_item?.cost);
-  return currency === 'USD' ? cost : null;
+export function getCachedPrintifyVariants(blueprintId, providerId) {
+  return cached('variants:' + blueprintId + ':' + providerId, async () => {
+    const payload = await getPrintifyVariants(blueprintId, providerId);
+    const variants = Array.isArray(payload) ? payload : payload?.variants;
+    if (!Array.isArray(variants)) throw new Error('Invalid Printify variant list');
+    return variants;
+  });
 }
 
 async function mapLimit(items, limit, mapper) {
@@ -164,104 +202,65 @@ async function mapLimit(items, limit, mapper) {
   return results;
 }
 
-async function loadCatalog({ fresh = false } = {}) {
-  const now = Date.now();
-  if (!fresh && catalogCache && now - catalogCache.fetchedAt < CACHE_TTL_MS) return catalogCache;
-  if (catalogPromise) return catalogPromise;
-
-  catalogPromise = (async () => {
-    const [blueprints, shopCosts, savedCosts] = await Promise.all([
-      getPrintifyBlueprints(),
-      buildShopCostMap(),
-      loadPrintifyCostLibrary({ fresh }).then(
-        document => ({ document, error: '' }),
-        error => ({ document: { variants: {} }, error: error?.message || String(error) })
-      )
-    ]);
-    const wallArtBlueprints = blueprints
-      .map(item => ({ ...item, productCode: classifyBlueprint(item?.title) }))
-      .filter(item => item.productCode);
-
-    // Enumerate every matching wall-art blueprint, including the product
-    // "Matte Canvas, Stretched, 1.25\"", and every print provider listed
-    // under it. Do not select a preferred brand/provider before scanning.
-    const providerFailures = [];
-    const availableProviders = await mapLimit(wallArtBlueprints, 4, async blueprint => {
-      try {
-        return { blueprint, providers: await getPrintifyPrintProviders(blueprint.id) };
-      } catch (error) {
-        providerFailures.push({ blueprintId: blueprint.id, title: blueprint.title,
-          error: error?.message || String(error) });
-        return { blueprint, providers: [] };
-      }
-    });
-    const providerTasks = availableProviders.flatMap(({ blueprint, providers }) =>
-      providers.map(provider => ({ blueprint, provider }))
-    );
-
-    const rows = (await mapLimit(providerTasks, 5, async ({ blueprint, provider }) => {
-      try {
-        const [variantsPayload, shipping] = await Promise.all([
-          getPrintifyVariants(blueprint.id, provider.id),
-          getPrintifyShipping(blueprint.id, provider.id)
-        ]);
-        const variants = Array.isArray(variantsPayload)
-          ? variantsPayload
-          : Array.isArray(variantsPayload?.variants)
-            ? variantsPayload.variants
-            : [];
-        return {
-          blueprintId: blueprint.id,
-          blueprintTitle: blueprint.title || '',
-          brand: blueprint.brand || '',
-          productCode: blueprint.productCode,
-          providerId: provider.id,
-          providerTitle: provider.title || '',
-          providerLocation: provider.location || null,
-          variants,
-          shipping
-        };
-      } catch (error) {
-        return {
-          blueprintId: blueprint.id,
-          blueprintTitle: blueprint.title || '',
-          brand: blueprint.brand || '',
-          productCode: blueprint.productCode,
-          providerId: provider.id,
-          providerTitle: provider.title || '',
-          providerLocation: provider.location || null,
-          variants: [],
-          shipping: null,
-          error: error?.message || String(error)
-        };
-      }
-    })).filter(Boolean);
-
-    catalogCache = {
-      fetchedAt: Date.now(), rows,
-      shopCosts: shopCosts.map,
-      savedCosts: savedCosts.document.variants || {},
-      priceLibraryError: savedCosts.error,
-      priceLibraryUpdatedAt: savedCosts.document.updatedAt || null,
-      shopCostWarning: shopCosts.warning,
-      shopProductCount: shopCosts.productCount,
-      pricedVariantCount: shopCosts.map.size,
-      blueprintCount: blueprints.length,
-      wallArtBlueprintCount: wallArtBlueprints.length,
-      printProviderOffersScanned: providerTasks.length,
-      providerFailures,
-      providerDetailErrors: rows.filter(item => item.error).map(item => ({
-        blueprintId: item.blueprintId, provider: item.providerTitle, error: item.error
-      }))
-    };
-    return catalogCache;
-  })();
-
-  try {
-    return await catalogPromise;
-  } finally {
-    catalogPromise = null;
+async function loadCatalog(rows) {
+  const requested = new Set(rows.map(rowKey));
+  const products = new Set(rows.map(row => row.productCode));
+  const blueprints = await cached('blueprints', getPrintifyBlueprints);
+  const relevant = blueprints
+    .map(item => ({ ...item, productCode: classifyBlueprint(item?.title) }))
+    .filter(item => item.productCode && products.has(item.productCode));
+  const errors = [];
+  let scanned = 0;
+  let limited = false;
+  function failed(blueprint, provider, stage, error) {
+    if (error.status === 429) limited = true;
+    errors.push({ productCode: blueprint.productCode, blueprintId: blueprint.id,
+      provider: provider?.title, stage, status: error.status, error: error.message });
   }
+
+  const groups = await mapLimit(relevant, 4, async blueprint => {
+    if (limited) return [];
+    try {
+      const providers = await cached('providers:' + blueprint.id, () => getPrintifyPrintProviders(blueprint.id));
+      return providers.map(provider => ({ blueprint, provider }));
+    } catch (error) {
+      failed(blueprint, null, 'providers', error);
+      return [];
+    }
+  });
+  const tasks = groups.flat();
+  const matches = await mapLimit(tasks, 5, async ({ blueprint, provider }) => {
+    if (limited) return null;
+    const { id, title, productCode } = blueprint;
+    scanned++;
+    let variants;
+    try {
+      const all = await getCachedPrintifyVariants(id, provider.id);
+      variants = all.filter(variant => {
+        const size = variantSize(variant);
+        const finish = productCode === 'FC' ? variantFinish(variant, title) : 'none';
+        return size && (productCode !== 'FC' || finish !== 'none') &&
+          requested.has(productCode + '|' + size + '|' + finish);
+      });
+    } catch (error) {
+      failed(blueprint, provider, 'variants', error);
+      return null;
+    }
+    if (!variants.length) return null;
+    let shipping = null;
+    if (!limited) {
+      try {
+        shipping = await cached('rates:' + id + ':' + provider.id, () => standardRates(id, provider.id));
+      } catch (error) {
+        failed(blueprint, provider, 'shipping', error);
+      }
+    }
+    return { blueprintId: id, blueprintTitle: title, productCode, brand: blueprint.brand,
+      providerId: provider.id, providerTitle: provider.title, providerLocation: provider.location,
+      variants, shipping };
+  });
+  return { rows: matches.filter(Boolean), blueprintCount: blueprints.length,
+    wallArtBlueprintCount: relevant.length, printProviderOffersScanned: scanned, errors, limited };
 }
 
 function rowKey(row) {
@@ -276,13 +275,17 @@ export async function scanPrintifyComparisonRows({ rows = [], countryCode, fresh
     }]));
   }
 
-  const loaded = await loadCatalog({ fresh });
-  const catalog = loaded.rows || [];
-  const shopCosts = loaded.shopCosts || new Map();
-  // The saved prices as they are now (the catalog is cached for hours, but
-  // prices captured from test products since then must count at once).
+  if (!rows.length) return new Map();
+  if (fresh) invalidatePrintifyCatalogCache();
+  const [loaded, shop] = await Promise.all([
+    loadCatalog(rows),
+    cached('shop', buildShopCostMap).catch(error => ({ map: new Map(), warning: error.message }))
+  ]);
+  const catalog = loaded.rows;
+  const shopCosts = shop.map;
+  // Read prices independently so the next lookup sees the draft just saved.
   const latestLibrary = await loadPrintifyCostLibrary().catch(() => null);
-  const savedCosts = latestLibrary?.variants || loaded.savedCosts || {};
+  const savedCosts = latestLibrary?.variants || {};
   const country = String(countryCode || '').trim().toUpperCase();
   const result = new Map();
 
@@ -290,6 +293,7 @@ export async function scanPrintifyComparisonRows({ rows = [], countryCode, fresh
     const wantedSize = normalizeSize(row?.size);
     const candidates = [];
     const missingDestination = [];
+    const unverified = [];
     let exactSizeCount = 0;
 
     for (const offering of catalog) {
@@ -299,9 +303,12 @@ export async function scanPrintifyComparisonRows({ rows = [], countryCode, fresh
         if (!finishCompatible(row, variant, offering.blueprintTitle)) continue;
 
         exactSizeCount++;
-        const profile = shippingProfileForVariant(offering.shipping, variant?.id, country);
-        if (!profile) {
-          missingDestination.push({
+        const profile = offering.shipping?.get(variant.id + '|' + country) ??
+          offering.shipping?.get(variant.id + '|REST_OF_THE_WORLD');
+        if (profile?.cost == null) {
+          const omitted = (!offering.shipping || profile) ? unverified : missingDestination;
+          if (profile) catalogCache.delete('rates:' + offering.blueprintId + ':' + offering.providerId);
+          omitted.push({
             product: offering.blueprintTitle,
             printProvider: offering.providerTitle,
             variantTitle: variant?.title || ''
@@ -311,15 +318,15 @@ export async function scanPrintifyComparisonRows({ rows = [], countryCode, fresh
 
         const costKey = costMapKey(offering.blueprintId, offering.providerId, variant?.id);
         const saved = savedCosts[costKey];
-        const productCost = shopCosts.get(costKey) ??
-          moneyFromCents(variant?.cost) ?? moneyFromCents(saved?.costCents);
+        // A pending production cost can be zero. Only shipping can be free.
+        const catalogCost = moneyFromCents(variant?.cost);
+        const productCost = shopCosts.get(costKey) || catalogCost || moneyFromCents(saved?.costCents) || null;
         const costSource = shopCosts.has(costKey)
-          ? 'printify-shop-product' : numeric(variant?.cost) != null
-          ? 'printify-catalog' : saved?.costCents != null
+          ? 'printify-shop-product' : catalogCost
+          ? 'printify-catalog' : productCost != null
           ? 'r2-pricing-library' : 'unavailable';
-        const shippingCost = shippingCostUsd(profile);
-        if (shippingCost == null) continue;
-        const totalUsd = productCost != null ? productCost + shippingCost : null;
+        const shippingCost = profile.cost;
+        const totalUsd = productCost != null ? Math.round((productCost + shippingCost) * 100) / 100 : null;
         candidates.push({ offering, variant, profile, productCost, shippingCost, totalUsd, costSource });
       }
     }
@@ -358,19 +365,31 @@ export async function scanPrintifyComparisonRows({ rows = [], countryCode, fresh
       exactSizeMatches: exactSizeCount,
       shippableOffers: offers.length,
       omittedForCountry: missingDestination.length,
-      savedLibraryUpdatedAt: loaded.priceLibraryUpdatedAt,
-      priceLibraryWarning: loaded.priceLibraryError,
-      catalogErrors: [...(loaded.providerFailures || []), ...(loaded.providerDetailErrors || [])],
-      omittedExamples: missingDestination.slice(0, 12)
+      savedLibraryUpdatedAt: latestLibrary?.updatedAt ?? null,
+      priceLibraryWarning: latestLibrary ? '' : 'Saved Printify prices could not be read.',
+      catalogErrors: loaded.errors.filter(error => error.productCode === row.productCode &&
+        (error.stage !== 'shipping' || unverified.some(item => item.printProvider === error.provider))),
+      unverifiedShipping: unverified.length,
+      omittedExamples: [...unverified, ...missingDestination].slice(0, 12)
     };
 
     if (!best) {
+      let status = exactSizeCount ? 'not-available-for-route' : 'catalog-no-match';
+      let reason = exactSizeCount
+        ? `Printify matched ${exactSizeCount} variants but found no shipping to ${country}.`
+        : `No matching Printify variant for ${wantedSize} among the requested products.`;
+      if (loaded.limited) {
+        status = 'rate-limited';
+        reason = 'Printify limited catalog requests. Try again in a minute.';
+      } else if (unverified.length) {
+        status = 'shipping-error';
+        reason = `Printify found ${wantedSize} but could not verify USD shipping to ${country}. Retry the lookup.`;
+      } else if (scan.catalogErrors.length) {
+        status = 'catalog-scan-error';
+        reason = 'Printify could not check all printers. Retry the lookup.';
+      }
       result.set(rowKey(row), {
-        provider: 'Printify', eligible: false,
-        status: exactSizeCount ? 'not-available-for-route' : 'catalog-no-match',
-        reason: exactSizeCount
-          ? `Printify found ${exactSizeCount} exact-size variations among all wall-art products/providers but none with confirmed shipping to ${country}.`
-          : `Printify found no ${wantedSize} variant across ${loaded.printProviderOffersScanned} wall-art blueprint/provider combinations. ${scan.catalogErrors.length} catalog requests failed.`,
+        provider: 'Printify', eligible: false, status, reason,
         meta: { scan, offers }
       });
       continue;
@@ -383,9 +402,9 @@ export async function scanPrintifyComparisonRows({ rows = [], countryCode, fresh
         currency: 'USD',
         productCost: null,
         shippingCost: best.shippingCost,
-        reason: loaded.shopCostWarning
-          ? `Printify offers this size and shipping route, but production cost could not be loaded from the connected shop: ${loaded.shopCostWarning}. It cannot be safely ranked until cost is verified.`
-          : `Printify offers this size and shipping route, but there is no production cost for this exact blueprint/provider/variant in the connected shop's ${loaded.shopProductCount} products. The catalog API only exposes shipping, not production cost. It cannot be safely ranked yet.`,
+        reason: shop.warning
+          ? `Printify offers this size and shipping route, but production cost could not be loaded from the connected shop: ${shop.warning}. It cannot be safely ranked until cost is verified.`
+          : `Printify offers this size and shipping route, but there is no production cost for this exact blueprint/provider/variant in the connected shop's ${shop.productCount} products. The catalog API only exposes shipping, not production cost. It cannot be safely ranked yet.`,
         basis: 'Live Printify catalog availability + destination shipping. Production cost is not exposed by the catalog endpoint.',
         meta: {
           blueprintId: best.offering.blueprintId,
@@ -396,8 +415,8 @@ export async function scanPrintifyComparisonRows({ rows = [], countryCode, fresh
           variantId: best.variant?.id,
           variantTitle: best.variant?.title || '',
           candidates: candidates.length,
-          shopProductCount: loaded.shopProductCount,
-          pricedVariantCount: loaded.pricedVariantCount,
+          shopProductCount: shop.productCount,
+          pricedVariantCount: shopCosts.size,
           scan, offers
         }
       });
@@ -425,10 +444,10 @@ export async function scanPrintifyComparisonRows({ rows = [], countryCode, fresh
         providerCountry: best.offering.providerLocation?.country || '',
         variantId: best.variant?.id,
         variantTitle: best.variant?.title || '',
-        handlingTime: best.offering.shipping?.handling_time || null,
+        handlingTime: best.profile.handlingTime || null,
         costSource: best.costSource,
         libraryCapturedAt: best.costSource === 'r2-pricing-library'
-          ? loaded.priceLibraryUpdatedAt : null,
+          ? latestLibrary?.updatedAt ?? null : null,
         candidates: candidates.length,
         scan, offers
       }
@@ -439,6 +458,6 @@ export async function scanPrintifyComparisonRows({ rows = [], countryCode, fresh
 }
 
 export function invalidatePrintifyCatalogCache() {
-  catalogCache = null;
+  catalogCache.clear();
 }
 export const __test = { normalizeSize, classifyBlueprint, finishFamily, variantSize, rowKey };
