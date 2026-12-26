@@ -4,7 +4,7 @@
 // to each row's exact size and frame colour, priced from the variant's partner
 // price and shipped with the shippingprices endpoint to the reference address.
 import { gootenConfigStatus, listGootenProducts, listGootenVariants, getGootenShippingOptions } from './gooten.mjs';
-import { mapLimit, statusForError } from './provider-http.mjs';
+import { mapLimit, statusForError, redact } from './provider-http.mjs';
 import { parseDimensions, sameSize, sizeLabel, shapeOf, finishFamily, wallArtFamily, rowKey, amount, quoteRecord, toUsd, PRODUCT_LABELS, FRAMED } from './supplier-catalog-match.mjs';
 import { referenceAddress, describeReferenceAddress } from './quote-destinations.mjs';
 
@@ -49,7 +49,9 @@ export function describeGootenFramedCatalog(catalog) {
   return ('Framed canvas families: ' + names(catalog.products) +
     '; unavailable: ' + names(catalog.unavailableProducts || []) +
     '; failed checks: ' + catalog.failures.filter(e => e.family === 'FC').length +
-    '; available sizes (inches): ' + (catalogSizes(framed).join(', ') || 'none')).slice(0, 1800);
+    '; available sizes (inches): ' + (catalogSizes(framed).join(', ') || 'none') +
+    (catalog.failures.length ? '; framed check errors: ' + catalog.failures.filter(e => e.family === 'FC')
+      .map(e => redact(e.message, [process.env.GOOTEN_RECIPE_ID, process.env.GOOTEN_PARTNER_BILLING_KEY]).slice(0, 200)).join(' | ') : '')).slice(0, 1800);
 }
 
 export async function loadGootenCatalog(countryCode, { fresh = false, deps = {} } = {}) {
