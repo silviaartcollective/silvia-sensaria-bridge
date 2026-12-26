@@ -43,13 +43,16 @@ function cleanErrorBody(text) {
   if (!value) return '';
   try {
     const parsed = JSON.parse(value);
-    return parsed?.message || parsed?.error || value.slice(0, 1000);
+    const reason = parsed?.errors?.reason;
+    const message = parsed?.message || parsed?.error || parsed?.title;
+    if (typeof reason === 'string') return [message, reason].filter(Boolean).join(' ').slice(0, 1000);
+    return message || value.slice(0, 1000);
   } catch {
     return value.slice(0, 1000);
   }
 }
 
-async function printifyRequest(pathname, { method = 'GET', body, apiVersion = 'v1' } = {}) {
+async function printifyRequest(pathname, { method = 'GET', body, apiVersion = 'v1', signal } = {}) {
   const apiToken = token();
   if (!apiToken) throw new Error('PRINTIFY_API_TOKEN is not configured');
 
@@ -60,6 +63,7 @@ async function printifyRequest(pathname, { method = 'GET', body, apiVersion = 'v
 
   const response = await fetch(url, {
     method,
+    signal: signal ?? (pathname.startsWith('/catalog/') ? AbortSignal.timeout(6000) : undefined),
     headers: {
       Authorization: `Bearer ${apiToken}`,
       Accept: 'application/json',
@@ -71,7 +75,9 @@ async function printifyRequest(pathname, { method = 'GET', body, apiVersion = 'v
   const text = await response.text();
   if (!response.ok) {
     const detail = cleanErrorBody(text);
-    throw new Error(`Printify API ${response.status}${detail ? `: ${detail}` : ''}`);
+    const error = new Error(`Printify API ${response.status}${detail ? `: ${detail}` : ''}`);
+    error.status = response.status;
+    throw error;
   }
   if (!text) return null;
   return JSON.parse(text);
@@ -94,7 +100,8 @@ export async function resolvePrintifyShopId(shopId) {
 
 export async function getPrintifyBlueprints() {
   const rows = await printifyRequest('/catalog/blueprints.json');
-  return Array.isArray(rows) ? rows : [];
+  if (!Array.isArray(rows) || !rows.length) throw new Error('Printify returned an empty or invalid product catalog');
+  return rows;
 }
 
 export async function getPrintifyBlueprint(blueprintId) {
@@ -105,7 +112,8 @@ export async function getPrintifyPrintProviders(blueprintId) {
   const rows = await printifyRequest(
     `/catalog/blueprints/${encodeURIComponent(blueprintId)}/print_providers.json`
   );
-  return Array.isArray(rows) ? rows : [];
+  if (!Array.isArray(rows)) throw new Error('Printify returned an invalid printer list');
+  return rows;
 }
 
 export async function getPrintifyVariants(blueprintId, printProviderId) {
@@ -175,7 +183,7 @@ export async function uploadPrintifyPricingImage(contents) {
   });
 }
 
-export async function getPrintifyProducts(shopId, { limit = 50 } = {}) {
+export async function getPrintifyProducts(shopId, { limit = 50, signal } = {}) {
   const id = await resolvePrintifyShopId(shopId);
   const products = [];
   const pageSize = Math.min(Math.max(Number(limit) || 50, 1), 50);
@@ -186,7 +194,7 @@ export async function getPrintifyProducts(shopId, { limit = 50 } = {}) {
       limit: String(pageSize)
     });
     const payload = await printifyRequest(
-      `/shops/${encodeURIComponent(id)}/products.json?${query}`
+      `/shops/${encodeURIComponent(id)}/products.json?${query}`, { signal }
     );
     const batch = Array.isArray(payload?.data) ? payload.data : [];
     products.push(...batch);
