@@ -64,11 +64,16 @@ export async function listGootenVariants(productId, { countryCode = 'US', curren
     for (let page = 0; page <= 100; page++) {
       const payload = await gootenRequest('productvariants', { fetchImpl, query: {
         productId, countryCode, currencyCode, languageCode: 'en',
-        pageSize, page: page || undefined
+        all: true, pageSize, page: page || undefined
       } });
       const batch = payload?.ProductVariants;
-      if (!Array.isArray(batch) || batch.some(v => typeof v?.Sku !== 'string' || !v.Sku.trim())) {
-        throw new ProviderApiError(PROVIDER, 'malformed-response', 'Gooten productvariants returned an invalid SKU list.');
+      if (!Array.isArray(batch)) {
+        throw new ProviderApiError(PROVIDER, 'malformed-response', 'Gooten productvariants returned no SKU list.');
+      }
+      const valid = batch.filter(v => typeof v?.Sku === 'string' && v.Sku.trim());
+      if (valid.length !== batch.length) {
+        for (const variant of valid) variants.set(variant.Sku, variant);
+        throw new ProviderApiError(PROVIDER, 'malformed-response', 'Gooten productvariants returned ' + (batch.length - valid.length) + ' entries without a SKU.');
       }
       if (!batch.length) return [...variants.values()];
       const fingerprint = JSON.stringify(batch.map(v => v.Sku).sort());
@@ -85,6 +90,19 @@ export async function listGootenVariants(productId, { countryCode = 'US', curren
   } catch (error) {
     // A later page can fail after an earlier page returned usable SKUs.
     // The caller can quote those known variants and flag the scan incomplete.
+    // Some accounts/API versions reject pagination. Retry the original
+    // all-variants query if no usable page was returned. Keep the quotes
+    // possible from that response, but don't call the scan complete.
+    if (!variants.size && ['bad-request', 'malformed-response', 'api-unavailable', 'not-found'].includes(error.kind)) {
+      try {
+        const legacy = await gootenRequest('productvariants', { fetchImpl, query: {
+          productId, countryCode, currencyCode, languageCode: 'en', all: true
+        } });
+        if (Array.isArray(legacy?.ProductVariants)) {
+          for (const v of legacy.ProductVariants) if (typeof v?.Sku === 'string' && v.Sku.trim()) variants.set(v.Sku, v);
+        }
+      } catch { /* Retain the original error and any known variants. */ }
+    }
     error.partialVariants = [...variants.values()];
     throw error;
   }

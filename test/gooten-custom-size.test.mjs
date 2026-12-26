@@ -197,3 +197,32 @@ test('a valid earlier page survives a later failed page as a provisional quote',
   assert.equal(result.meta.scanIncomplete, true);
   assert.match(result.reason, /page unavailable/);
 }));
+
+test('a provider refusing the paginated request still yields known SKUs through the original all-variants query', async () => withRecipe(async () => {
+  const calls = [];
+  const deps = {
+    listGootenProducts: async () => [products[1]],
+    listGootenVariants: (id, options) => listGootenVariants(id, { ...options, fetchImpl: async url => {
+      const q = new URL(url).searchParams;
+      calls.push(q.get('pageSize'));
+      assert.equal(q.get('all'), 'true');
+      return q.has('pageSize') ? Response.json({ message: 'pagination refused' }, { status: 400 })
+        : Response.json({ ProductVariants: [big] });
+    } }),
+    getGootenShippingOptions: async ({ items }) => rate(items[0].SKU)
+  };
+  const result = (await scanGootenComparisonRows({ rows: [row], countryCode: 'US', deps })).get(key);
+  assert.deepEqual(calls, ['50', null]);
+  assert.equal(result.totalUsd, 218);
+  assert.equal(result.meta.scanIncomplete, true);
+}));
+
+test('malformed variants cannot discard valid variants on the same page', async () => withRecipe(async () => {
+  await assert.rejects(listGootenVariants(700, { fetchImpl: async () =>
+    Response.json({ ProductVariants: [big, { Sku: null }] })
+  }), error => {
+    assert.match(error.message, /entries without a SKU/);
+    assert.equal(error.partialVariants[0].Sku, big.Sku);
+    return true;
+  });
+}));
