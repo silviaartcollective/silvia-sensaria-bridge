@@ -315,7 +315,7 @@ export function mergeSupplierComparisonRows({
     const winner = eligible[0] || null;
     const runner = eligible[1] || null;
     const winnerCost = winner ? (winner.modeledLandedUsd ?? winner.totalUsd) : null;
-    const missingProviders = Object.values(suppliers).filter(item => LOOKUP_FAILED.has(item?.status)).map(item => item.provider);
+    const missingProviders = Object.values(suppliers).filter(item => LOOKUP_FAILED.has(item?.status) || (item?.provider === 'Gooten' && item.meta?.scanIncomplete)).map(item => item.provider);
     const notConfiguredProviders = Object.values(suppliers).filter(item => item?.status === 'not-configured').map(item => item.provider);
 
     return {

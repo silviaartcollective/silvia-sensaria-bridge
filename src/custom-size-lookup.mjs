@@ -582,6 +582,10 @@ export async function lookupCustomSize({
         ['error','rate-limited','catalog-scan-error','shipping-error','available-no-live-cost'].includes(record.status) ||
         record.meta?.scan?.catalogErrors?.length || record.meta?.scan?.unverifiedShipping ||
         record.meta?.offers?.some(offer => offer.productionUsd == null)
+      )) || (key === 'gooten' && (
+        ['error','quote-error','catalog-scan-error','rate-limited','api-unavailable','invalid-credentials',
+          'shipping-error','price-unavailable','fx-unavailable','not-found'].includes(record.status) ||
+        record.meta?.scanIncomplete
       )))
     .map(([key])=>key);
   const partial=incompleteProviders.length>0;
