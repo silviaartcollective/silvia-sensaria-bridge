@@ -55,9 +55,39 @@ export async function listGootenProducts({ countryCode = 'US', currencyCode = 'U
 }
 
 export async function listGootenVariants(productId, { countryCode = 'US', currencyCode = 'USD', fetchImpl } = {}) {
-  const payload = await gootenRequest('productvariants', { fetchImpl, query: { productId, countryCode, currencyCode, languageCode: 'en', all: true } });
-  if (!Array.isArray(payload?.ProductVariants)) throw new ProviderApiError(PROVIDER, 'malformed-response', 'Gooten productvariants response had no ProductVariants list.');
-  return payload.ProductVariants;
+  // The documented productvariants endpoint is paginated. Start at the
+  // default page so neither zero-based nor one-based numbering skips SKUs.
+  const pageSize = 50;
+  const variants = new Map();
+  let firstPage = '';
+  try {
+    for (let page = 0; page <= 100; page++) {
+      const payload = await gootenRequest('productvariants', { fetchImpl, query: {
+        productId, countryCode, currencyCode, languageCode: 'en',
+        pageSize, page: page || undefined
+      } });
+      const batch = payload?.ProductVariants;
+      if (!Array.isArray(batch) || batch.some(v => typeof v?.Sku !== 'string' || !v.Sku.trim())) {
+        throw new ProviderApiError(PROVIDER, 'malformed-response', 'Gooten productvariants returned an invalid SKU list.');
+      }
+      if (!batch.length) return [...variants.values()];
+      const fingerprint = JSON.stringify(batch.map(v => v.Sku).sort());
+      if (page === 0) firstPage = fingerprint;
+      if (page === 1 && fingerprint === firstPage) continue;
+      const previousCount = variants.size;
+      for (const variant of batch) variants.set(variant.Sku, variant);
+      if (variants.size === previousCount) {
+        throw new ProviderApiError(PROVIDER, 'malformed-response', 'Gooten repeated a SKU page; catalog completeness could not be verified.');
+      }
+      if (batch.length < pageSize) return [...variants.values()];
+    }
+    throw new ProviderApiError(PROVIDER, 'malformed-response', 'Gooten SKU pages exceeded the catalog scan limit.');
+  } catch (error) {
+    // A later page can fail after an earlier page returned usable SKUs.
+    // The caller can quote those known variants and flag the scan incomplete.
+    error.partialVariants = [...variants.values()];
+    throw error;
+  }
 }
 
 // Shipping options for SKUs to an address (a read-only quote).

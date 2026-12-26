@@ -13,39 +13,79 @@ const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const catalogs = new Map(), shippingCache = new Map(), pending = new Map();
 
 const optionValue = (variant, pattern) => (variant?.Options || []).find(o => pattern.test(String(o?.Name || '')));
+const recognizedFrame = value => ['black', 'white', 'natural', 'brown', 'gold', 'silver'].includes(finishFamily(value));
 
 // A variant's size, frame colour and wrap from its options (or its SKU).
-export function gootenVariantFacts(variant) {
+export function gootenVariantFacts(variant, family) {
   const sizeOption = optionValue(variant, /size|dimension/i);
-  const size = parseDimensions(sizeOption?.Value) || parseDimensions(String(variant?.Sku || '').replace(/[-_]/g, ' '));
-  const frame = optionValue(variant, /frame/i);
+  const size = parseDimensions(String(sizeOption?.Value || '').replace(/\((?:w|h|width|height)\)/gi, '')) ||
+    parseDimensions(String(variant?.Sku || '').replace(/[-_]/g, ' '));
+  const frame = optionValue(variant, /(?:frame|moulding|molding).*(?:colou?r|finish)/i) ||
+    (variant?.Options || []).find(o => /frame|moulding|molding/i.test(o?.Name) && recognizedFrame(o?.Value)) ||
+    (FRAMED.has(family) ? (variant?.Options || []).find(o => /^colou?r$/i.test(o?.Name) && recognizedFrame(o?.Value)) : null);
   const wrap = optionValue(variant, /wrap|edge|border/i);
   return { size, finish: frame ? finishFamily(frame.Value) : 'none', frame: frame?.Value || '', wrap: wrap?.Value || '',
     options: (variant?.Options || []).map(o => `${o?.Name}: ${o?.Value}`) };
+}
+
+function productFamily(product) {
+  const name = wallArtFamily(product?.Name);
+  const uid = wallArtFamily(product?.UId);
+  // Some catalog entries use a more generic display name than their UID.
+  if ((name === 'C' && uid === 'FC') || (name === 'P' && uid === 'FP')) return uid;
+  return name || uid;
+}
+
+const productLabel = product => product?.Name || product?.UId || String(product?.Id || 'Unknown product');
+const catalogSizes = entries => [...new Map(entries.map(e => [sizeLabel(e.size), e.size])).values()]
+  .sort((a, b) => a.width - b.width || a.height - b.height).map(sizeLabel);
+
+// Public product names and dimensions only. This lets the startup log
+// distinguish a missing supplier product family from a failed catalog scan.
+export function describeGootenFramedCatalog(catalog) {
+  if (!catalog?.products || !catalog?.entries) return '';
+  const framed = catalog.entries.filter(e => e.family === 'FC');
+  const names = list => list.filter(e => e.family === 'FC').map(e => productLabel(e.product)).join(', ') || 'none';
+  return ('Framed canvas families: ' + names(catalog.products) +
+    '; unavailable: ' + names(catalog.unavailableProducts || []) +
+    '; failed checks: ' + catalog.failures.filter(e => e.family === 'FC').length +
+    '; available sizes (inches): ' + (catalogSizes(framed).join(', ') || 'none')).slice(0, 1800);
 }
 
 export async function loadGootenCatalog(countryCode, { fresh = false, deps = {} } = {}) {
   const country = String(countryCode || '').toUpperCase();
   const hit = catalogs.get(country);
   if (!fresh && hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value;
-  if (!fresh && pending.has(country)) return pending.get(country);
+  if (pending.has(country)) return pending.get(country);
+  if (fresh) catalogs.delete(country);
   const api = { listGootenProducts, listGootenVariants, ...deps };
   const promise = (async () => {
-    const products = (await api.listGootenProducts({ countryCode: country }))
-      .filter(p => !p?.IsComingSoon && p?.HasAvailableProductVariants !== false)
-      .map(p => ({ product: p, family: wallArtFamily(p?.Name || p?.UId || '') }))
+    const families = (await api.listGootenProducts({ countryCode: country }))
+      .map(p => ({ product: p, family: productFamily(p) }))
       .filter(p => p.family);
+    const products = families.filter(({ product }) => !product.IsComingSoon && product.HasAvailableProductVariants !== false);
+    const unavailableProducts = families.filter(entry => !products.includes(entry));
     const entries = [], failures = [];
     await mapLimit(products, 3, async ({ product, family }) => {
+      let variants;
       try {
-        for (const variant of await api.listGootenVariants(product.Id, { countryCode: country })) {
-          const facts = gootenVariantFacts(variant);
-          if (facts.size && variant?.Sku) entries.push({ family, product, variant, ...facts });
-        }
-      } catch (error) { failures.push({ product: product.Name, message: error?.message || String(error) }); }
+        variants = await api.listGootenVariants(product.Id, { countryCode: country });
+      } catch (error) {
+        failures.push({ family, product: productLabel(product), message: error?.message || String(error) });
+        variants = error.partialVariants || [];
+      }
+      let invalid = 0;
+      for (const variant of variants) {
+        const facts = gootenVariantFacts(variant, family);
+        if (facts.size && variant?.Sku) entries.push({ family, product, variant, ...facts });
+        if (!facts.size || !variant?.Sku || (FRAMED.has(family) && facts.finish === 'none')) invalid++;
+      }
+      if (invalid) failures.push({ family, product: productLabel(product), message: invalid + ' variants have missing size, SKU or frame details.' });
     });
-    const value = { entries, failures, productCount: products.length };
-    catalogs.set(country, { at: Date.now(), value });
+    const value = { entries, failures, products, unavailableProducts, productCount: products.length };
+    // A failed request or unrecognized variant must not become a six-hour
+    // negative answer. Successful complete catalogs can be reused.
+    if (!failures.length) catalogs.set(country, { at: Date.now(), value });
     return value;
   })().finally(() => pending.delete(country));
   pending.set(country, promise);
@@ -53,7 +93,7 @@ export async function loadGootenCatalog(countryCode, { fresh = false, deps = {} 
 }
 
 export function pickGootenOption(results, sku) {
-  const group = (results || []).find(r => (r?.SKUs || []).includes(sku)) || (results || [])[0];
+  const group = (results || []).find(r => Array.isArray(r?.SKUs) && r.SKUs.includes(sku));
   const options = (group?.ShipOptions || []).map(o => ({ id: o?.Id, name: String(o?.Name || o?.MethodType || o?.CarrierName || ''),
     type: String(o?.MethodType || ''), price: amount(o?.Price?.Price ?? o?.Price), currency: String(o?.Price?.CurrencyCode || '').toUpperCase(),
     days: amount(o?.EstBusinessDaysTilDelivery) })).filter(o => o.price != null && o.price >= 0 && o.currency);
@@ -80,6 +120,12 @@ export async function scanGootenComparisonRows({ rows = [], countryCode, keyOf =
     const target = parseDimensions(row?.size);
     const finish = finishFamily(row?.finish);
     const family = loaded.entries.filter(e => e.family === row?.productCode);
+    const failures = loaded.failures.filter(e => e.family === row?.productCode);
+    const sizes = catalogSizes(family);
+    const productsChecked = loaded.products.filter(e => e.family === row?.productCode).map(e => productLabel(e.product));
+    const unavailableProducts = loaded.unavailableProducts.filter(e => e.family === row?.productCode).map(e => productLabel(e.product));
+    const scan = { availableSizes: sizes, productsChecked, unavailableProducts, catalogErrors: failures, scanIncomplete: failures.length > 0 };
+    const failedReason = failures.length ? 'Gooten catalog check incomplete. ' + failures.map(e => e.product + ': ' + e.message).join(' | ') : '';
     const sized = family.filter(e => sameSize(e.size, target));
     let matches = FRAMED.has(row?.productCode) ? sized.filter(e => e.finish === finish) : sized;
     if (row?.productCode === 'C') {
@@ -87,21 +133,23 @@ export async function scanGootenComparisonRows({ rows = [], countryCode, keyOf =
       if (imageWrap.length) matches = imageWrap;
     }
     if (!matches.length) {
-      const sizes = [...new Set(family.map(e => sizeLabel(e.size)))];
+      const detail = (productsChecked.length ? ' Checked: ' + productsChecked.join(', ') + '.' : '') +
+        (unavailableProducts.length ? ' Catalog marks unavailable: ' + unavailableProducts.join(', ') + '.' : '');
       result.set(key, quoteRecord({ provider: PROVIDER,
-        status: !family.length ? (loaded.failures.length ? 'catalog-scan-error' : 'not-offered') : sized.length ? 'finish-no-match' : 'unsupported-size',
-        reason: !family.length
-          ? (loaded.failures.length ? `Gooten variants could not be read: ${loaded.failures[0].message}` : `Gooten has no ${PRODUCT_LABELS[row?.productCode] || row?.productCode} product for ${country}.`)
-          : sized.length ? `Gooten has ${row?.size} only with frames ${[...new Set(sized.map(e => e.frame || e.finish))].join(', ')}, not ${finish}.`
-          : `Gooten does not offer ${row?.size} in ${country} (it offers ${sizes.slice(0, 12).join(', ') || 'no parsed sizes'}).`,
-        meta: { availableSizes: sizes } }));
+        status: failures.length ? 'catalog-scan-error' : !family.length ? 'not-offered' : sized.length ? 'finish-no-match' : 'unsupported-size',
+        reason: (failedReason || (!family.length
+          ? `Gooten has no available ${PRODUCT_LABELS[row?.productCode] || row?.productCode} product in its ${country} catalog.`
+          : sized.length ? `For ${row?.size}, Gooten lists frames ${[...new Set(sized.map(e => e.frame || e.finish))].join(', ')}.`
+          : `No ${row?.size} variant in the Gooten ${country} catalog. Available sizes (inches): ${sizes.join(', ')}.`)) + detail,
+        meta: scan }));
       return;
     }
-    const candidates = [...new Map(matches.map(e => [e.product.Id, e])).values()].slice(0, 3);
+    const candidates = [...new Map(matches.map(e => [e.variant.Sku, e])).values()];
     const quotes = await mapLimit(candidates, 2, async entry => {
       try {
-        const product = amount(entry.variant?.PriceInfo?.Price);
-        const productCurrency = String(entry.variant?.PriceInfo?.CurrencyCode || '').toUpperCase();
+        const price = entry.variant?.PartnerPriceInfo ?? entry.variant?.PriceInfo;
+        const product = amount(price?.Price);
+        const productCurrency = String(price?.CurrencyCode || '').toUpperCase();
         if (product == null || product <= 0 || !productCurrency) return { entry, status: 'price-unavailable', reason: `Gooten returned no price for ${entry.variant.Sku}.` };
         const cacheKey = `${entry.variant.Sku}|${country}`;
         let results = shippingCache.get(cacheKey);
@@ -111,7 +159,14 @@ export async function scanGootenComparisonRows({ rows = [], countryCode, keyOf =
           shippingCache.set(cacheKey, results);
         }
         const option = pickGootenOption(results.value, entry.variant.Sku);
-        if (!option) return { entry, status: 'destination-unsupported', reason: `Gooten offered no shipping option to ${country} for ${entry.variant.Sku}.` };
+        if (!option) {
+          const returnedOtherSku = results.value.some(group => Array.isArray(group?.SKUs) && group.SKUs.length && !group.SKUs.includes(entry.variant.Sku));
+          if (returnedOtherSku) {
+            shippingCache.delete(cacheKey);
+            return { entry, status: 'quote-error', reason: `Gooten returned shipping for a different SKU than ${entry.variant.Sku}.` };
+          }
+          return { entry, status: 'destination-unsupported', reason: `Gooten offered no shipping option to ${country} for ${entry.variant.Sku}.` };
+        }
         const usd = await toUsd({ product, productCurrency, shipping: option.price, shippingCurrency: option.currency }, { rate: api.usdRate });
         return { entry, product, productCurrency, option, usd, status: usd.totalUsd != null ? 'available' : 'fx-unavailable' };
       } catch (error) {
@@ -119,18 +174,23 @@ export async function scanGootenComparisonRows({ rows = [], countryCode, keyOf =
       }
     });
     const good = quotes.filter(q => q.status === 'available').sort((a, b) => a.usd.totalUsd - b.usd.totalUsd);
+    const quoteErrors = quotes.filter(q => q.status !== 'available' && q.status !== 'destination-unsupported')
+      .map(q => ({ sku: q.entry.variant.Sku, status: q.status, reason: q.reason || 'Price could not be verified.' }));
+    const meta = { ...scan, quoteErrors, scanIncomplete: scan.scanIncomplete || quoteErrors.length > 0 };
     const best = good[0];
     if (!best) {
-      const first = quotes.find(q => q.status !== 'available') || {};
-      result.set(key, quoteRecord({ provider: PROVIDER, status: first.status || 'price-unavailable', reason: first.reason || 'No complete Gooten price.' }));
+      const first = quotes.find(q => q.status !== 'available' && q.status !== 'destination-unsupported') || quotes[0] || {};
+      result.set(key, quoteRecord({ provider: PROVIDER, status: failures.length ? 'catalog-scan-error' : first.status || 'price-unavailable',
+        reason: [failedReason, first.reason || 'No complete Gooten price.'].filter(Boolean).join(' '), meta }));
       return;
     }
     result.set(key, quoteRecord({ provider: PROVIDER, eligible: true, status: 'available',
       totalUsd: best.usd.totalUsd, originalTotal: best.product + best.option.price,
       currency: best.productCurrency === best.option.currency ? best.productCurrency : 'mixed',
       productCost: best.usd.productUsd, shippingCost: best.usd.shippingUsd,
+      reason: meta.scanIncomplete ? [failedReason, quoteErrors.length ? quoteErrors.length + ' matching SKU prices unverified.' : ''].filter(Boolean).join(' ') : '',
       basis: `Live Gooten partner price for ${best.entry.variant.Sku} in ${country} + "${best.option.name}" shipping to ${describeReferenceAddress(address)}.`,
-      meta: { productId: best.entry.product.Id, productName: best.entry.product.Name || '', sku: best.entry.variant.Sku,
+      meta: { ...meta, productId: best.entry.product.Id, productName: best.entry.product.Name || '', sku: best.entry.variant.Sku,
         size: sizeLabel(best.entry.size), shape: shapeOf(best.entry.size), frameColor: best.entry.frame, wrap: best.entry.wrap,
         material: best.entry.product.Name || '', options: best.entry.options, shippingMethod: best.option.name, shipCarrierMethodId: best.option.id,
         deliveryDays: best.option.days != null ? { min: best.option.days, max: best.option.days, businessDays: true } : null,
