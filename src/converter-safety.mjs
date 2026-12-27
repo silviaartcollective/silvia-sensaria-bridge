@@ -117,3 +117,25 @@ export async function restoreConverterBackup(backup, etsy, { pause = ms => new P
   }
   throw new ConversionCheckError('Etsy does not show all of the old variants after the restore.');
 }
+
+// Etsy calls a digital listing's type "download". Converting one would put
+// print sizes and shipping on it.
+export const isDigitalListing = listing => ['download', 'both'].includes(String(listing?.listing_type || listing?.type || '').toLowerCase()) || listing?.is_digital === true;
+export const DIGITAL_LISTING_MESSAGE = 'This is a digital download listing. The converter only changes physical listings; nothing was changed.';
+
+// Every listing of the shop, all pages. The ones not for sale now are loaded
+// too, so the page can say why an artwork's listing cannot be converted; if
+// only those cannot be read, the page still works without them.
+export async function loadEveryListing(getPage) {
+  const found = new Map();
+  for (const states of [['active', 'draft'], ['inactive', 'sold_out', 'expired']]) await Promise.all(states.map(async state => {
+    try {
+      for (let offset = 0; offset < 12000; offset += 100) {
+        const page = await getPage(state, offset), items = Array.isArray(page?.results) ? page.results : [];
+        for (const item of items) { const id = Number(item?.listing_id); if (id && !found.has(id)) found.set(id, { ...item, state }); }
+        if (items.length < 100) break;
+      }
+    } catch (error) { if (states.includes('active')) throw error; console.error('[converter] ' + state + ' listings: ' + String(error?.message || error)); }
+  }));
+  return [...found.values()];
+}

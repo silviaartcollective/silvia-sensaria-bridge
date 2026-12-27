@@ -1,3 +1,4 @@
+import { sensariaPlanningShipping, sensariaRatesReadAt } from './pricing.mjs';
 import { readFileSync } from 'node:fs';
 import { SILVIA_CURRENT_MARKETS } from './markets.mjs';
 
@@ -543,7 +544,8 @@ export function getSensariaComparison({
     ? SENSARIA_BASIC_SHIPPING?.[group]?.[zone]
     : null;
   const productionCost = listedProduction == null || listedProduction === '' ? Number.NaN : Number(listedProduction);
-  const shippingCost = listedShipping == null || listedShipping === '' ? Number.NaN : Number(listedShipping);
+  const planned = listedShipping == null || listedShipping === '' ? null : sensariaPlanningShipping(group, zone, Number(listedShipping));
+  const shippingCost = planned ? planned.usd : Number.NaN;
   const production = Number.isFinite(productionCost) ? productionCost : null;
   const shipping = Number.isFinite(shippingCost) ? shippingCost : null;
 
@@ -555,6 +557,9 @@ export function getSensariaComparison({
     totalBeforeTax: production != null && shipping != null ? production + shipping : null,
     shippingZone: zone,
     shippingGroup: group,
+    publishedShippingCost: planned?.publishedUsd ?? null,
+    checkShipping: Boolean(planned?.checkAtCheckout),
+    shippingRatesReadAt: zone ? sensariaRatesReadAt(zone) : null,
     shippingBasis: entry.productCode === 'FC'
       ? 'Captured Sensaria Basic shipping using the matching canvas outer-dimension band; Sensaria export has no separate framed-canvas shipping group.'
       : 'Captured Sensaria Basic per-item shipping.',

@@ -42,7 +42,7 @@ textarea{width:100%;min-height:135px;padding:12px;border:1px solid var(--line);b
 <section class="card hidden" id="results">
 <h2>Matching listings</h2><div class="toolbar"><label><input type="checkbox" id="select-all" checked> Select all matches</label></div>
 <div id="matches"></div><p class="muted">Review the before/after preview below. Only selected listings will be updated after confirmation. Changes on Etsy are immediate.</p>
-<div class="toolbar"><input type="text" id="confirm" placeholder="Type UPDATE DESCRIPTIONS" autocomplete="off"><button class="primary" id="apply" disabled>Apply to selected listings</button></div>
+<div class="toolbar"><button class="primary" id="apply" disabled>Apply to selected listings</button></div>
 <div class="status" id="apply-status">No changes applied.</div></section>
 </main></div><script src="/description-updater-client.js" defer></script></body></html>`;
 }

@@ -6,7 +6,7 @@ import {
 } from '../src/international-shipping-planner.mjs';
 
 test('40x60 large framed canvas respects different Sensaria zone shipping rates',()=>{
-  const rates={US:0,GB:0,CA:75,DE:75,AU:5,NZ:150,JP:600};
+  const rates={US:138,GB:0,CA:75,DE:75,AU:5,NZ:150,JP:600};
   for(const [country,cost] of Object.entries(rates)){
     const row=previewShippingCountry({format:'FC',size:'40x60',country});
     assert.equal(row.capturedBasicShippingUsd,cost,country);

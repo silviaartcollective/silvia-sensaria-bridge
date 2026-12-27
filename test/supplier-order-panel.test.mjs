@@ -97,7 +97,7 @@ const preview = {
   expectedCost: { approvedQuoteUsd: 21, approvedModeledUsd: 23, arteloPriceCheck: { total: 21.5, currency: 'USD', productionCost: 14, shippingCost: 6, taxes: 1.5 } }
 };
 
-test('the panel previews, then submits only with the dashboard check, the typed confirmation and a confirm', async () => {
+test('the panel previews, then submits only with the dashboard check and one OK, with nothing to type', async () => {
   const page = fakeSandbox({ responses: {
     '/artelo-preview': { ok: true, preview },
     '/artelo-submit': { ok: true, submission: { supplierOrderId: 'A-77', state: 'submitted' } }
@@ -112,7 +112,7 @@ test('the panel previews, then submits only with the dashboard check, the typed 
   assert.equal(page.requests[0].method, 'GET');
   assert.match(page.panelEl('out').textContent, /Artelo price check: \$21\.50 USD/);
   assert.equal(page.panelEl('submit-box').hidden, false);
-  assert.equal(page.panelEl('confirm').placeholder, 'Type SUBMIT 4217901308 TO ARTELO');
+  assert.doesNotMatch(clientSource, /placeholder='Type |type="text"/);
 
   page.panelEl('submit').click();
   await tick();
@@ -121,7 +121,6 @@ test('the panel previews, then submits only with the dashboard check, the typed 
   assert.equal(page.panelEl('status').textContent, 'Check the Artelo dashboard first and tick the box.');
 
   page.panelEl('dashboard').checked = true;
-  page.panelEl('confirm').value = ' SUBMIT 4217901308 TO ARTELO ';
   page.sandbox.confirmAnswer = false;
   page.panelEl('submit').click();
   await tick();
@@ -176,4 +175,23 @@ test('the Orders page names whichever supplier the order has and offers that sup
   const awaiting = ordersPage('artelo', 'awaiting_supplier_approval');
   await tick(); await tick();
   assert.match(awaiting.byName('supplier-note').textContent, /Approve this supplier on Fulfillment Review first/);
+});
+
+test('an order moves to another supplier with one OK; a changed order needs a new preview', async () => {
+  const page = fakeSandbox({ responses: { '/diagnose': { ok: true, diagnosis: { submission: null } }, '/artelo-preview': { ok: true, preview },
+    '/submission-resolve': { ok: true, submission: { provider: 'sensaria', state: 'prepared' } } } });
+  page.run(clientSource);
+  let id = '4217901308'; const messages = [];
+  page.sandbox.SupplierOrderPanel.mount(page.byName('supplier-order-panel'), { receipt: () => id, report: m => messages.push(m) });
+  page.panelEl('move-to').value = 'sensaria';
+  page.sandbox.confirmAnswer = false;
+  page.panelEl('move').click(); await tick();
+  assert.equal(page.requests.filter(r => r.method === 'POST').length, 0, 'declined: nothing is moved');
+  page.sandbox.confirmAnswer = true;
+  page.panelEl('move').click(); await tick();
+  assert.deepEqual(page.requests.at(-1).body, { outcome: 'reassign', provider: 'sensaria', confirm: 'REASSIGN 4217901308 TO SENSARIA' });
+  page.panelEl('preview').click(); await tick();
+  id = '4217901309'; page.panelEl('dashboard').checked = true;
+  page.panelEl('submit').click(); await tick();
+  assert.equal(messages.at(-1), 'Preview this order first.');
 });

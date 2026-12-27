@@ -117,8 +117,19 @@ export function basicShippingRateUsdForZone({ format, size, zone }) {
   const normalizedZone = String(zone || '').trim().toUpperCase();
   if (!normalizedZone || normalizedZone === 'UNDELIVERABLE') return null;
   const value = shipping.basicRatesUsd?.[group]?.[normalizedZone];
-  return value === null || value === undefined ? null : Number(value);
+  return value === null || value === undefined ? null : sensariaPlanningShipping(group, normalizedZone, Number(value)).usd;
 }
+
+// The shipping to plan with: the published rate, or what a real checkout
+// charged when that was more (config/shipping-rates.json, checkoutObservations).
+export function sensariaPlanningShipping(group, zone, publishedUsd) {
+  const seen = Number(shipping.checkoutObservations?.minimumUsd?.[group]?.[zone]);
+  const higher = Number.isFinite(seen) && seen > publishedUsd;
+  return { usd: higher ? seen : publishedUsd, publishedUsd, checkAtCheckout: higher };
+}
+// When a zone's published rates were read.
+export const sensariaRatesReadAt = zone =>
+  (shipping.source.updates || []).filter(update => update.zone === zone).map(update => update.capturedAt).sort().at(-1) || '2026-10-07';
 
 export function basicShippingRateUsd({ format, size, country, state = '' }) {
   const zone = shippingZoneForAddress({ country, state });

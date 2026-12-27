@@ -39,7 +39,7 @@ test('converter sorts by true original timestamp rather than Etsy updated order'
  const fragment=server.slice(start,end);
  assert.ok(fragment.includes('const originalCreationTimestamp=originalEtsyCreationTimestamp(listing);'));
  assert.ok(fragment.includes('originalCreationTimestamp,'));
- assert.ok(fragment.includes('return { listings: sortConverterListingsOldestFirst(rows), converterMap };'));
+ assert.ok(fragment.includes('return { listings: sortConverterListingsOldestFirst(rows), converterMap, notConvertible };'));
  assert.ok(ui.includes('Oldest originally listed first'));
  assert.ok(ui.includes('item.originalListedAt'));
 });

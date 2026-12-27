@@ -175,12 +175,16 @@ function sensariaRecord({ productCode, size, frame, countryCode }) {
     reason: total != null
       ? ''
       : 'Exact Sensaria product exists, but no captured Sensaria shipping zone/rate is available for this country.',
-    basis: 'Captured Sensaria full catalog production price + captured Basic shipping zone.',
+    basis: 'Captured Sensaria full catalog production price + Basic shipping (rates read ' + (comparison?.shippingRatesReadAt || 'unknown') + ').' +
+      (comparison?.checkShipping ? ' Shipping is a planning figure: Sensaria publishes $' + comparison.publishedShippingCost.toFixed(2) + ', but a real checkout came to about $' + comparison.shippingCost.toFixed(2) + '. Check the price at checkout before ordering.' : ''),
     meta: {
       sku,
       productId,
       shippingZone: comparison?.shippingZone || '',
       shippingGroup: comparison?.shippingGroup || '',
+      publishedShippingUsd: comparison?.publishedShippingCost ?? null,
+      checkShipping: Boolean(comparison?.checkShipping),
+      shippingRatesReadAt: comparison?.shippingRatesReadAt || '',
       catalogCapturedAt: sensariaCatalog?.capturedAt || ''
     }
   });

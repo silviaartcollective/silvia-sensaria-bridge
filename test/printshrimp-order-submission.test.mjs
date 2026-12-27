@@ -107,7 +107,7 @@ test('the server routes and the order panel', () => {
   assert.match(client, /data-so="ps-preview"/);
   assert.match(client, /data-so="ps-verify"/);
   assert.match(client, /waits in the PrintShrimp dashboard as Pending until it is paid/);
-  assert.match(client, /\{confirm:el\('confirm'\)\.value\.trim\(\),dashboardChecked:true\}/);
+  assert.match(client, /\{confirm:phrase,dashboardChecked:true\}/);
 });
 
 test('the docs\' address rules: 60 characters, no numbers in the city, US and UK postcodes', () => {

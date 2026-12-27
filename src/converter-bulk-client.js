@@ -7,7 +7,9 @@ const page = window.ConverterPage, $ = id => document.getElementById(id);
 const rows = new Map(); // id -> { id, file, thumb, shape, scores, otherScores, ranked, likely, listingId, takenId, confirmed, state, note }
 let nextId = 1, uploading = 0;
 const node = (tag, className, text) => { const element = document.createElement(tag); if (className) element.className = className; if (text !== undefined) element.textContent = text; return element; };
-const listing = id => page.listings().find(item => Number(item.listingId) === Number(id));
+const listing = id => [...page.listings(), ...page.notConvertible()].find(item => Number(item.listingId) === Number(id));
+const WHY = { digital: 'a digital download listing. The converter only changes physical listings', inactive: 'inactive on Etsy. Activate it there, press Refresh and add this artwork again',
+  sold_out: 'sold out on Etsy. Add stock there, press Refresh and add this artwork again', expired: 'expired on Etsy. Renew it there, press Refresh and add this artwork again' };
 // Listings that can still take an artwork.
 const candidates = () => page.listings().filter(item => !item.converted && ['not-linked', 'reserved'].includes(item.conversionStatus) && !page.busy(item.listingId));
 
@@ -52,13 +54,16 @@ async function compare(added) {
   // No clear match: is it on a listing that is already converted or in progress?
   const open = new Set(candidates().map(item => item.listingId)), unmatched = added.filter(row => judgeMatch(row.scores).kind !== 'match');
   await score(unmatched, page.listings().filter(item => !open.has(item.listingId)), 'otherScores', 'Comparing with converted listings… ');
+  // Still nothing: a digital listing, or one that is not for sale now?
+  await score(unmatched.filter(row => judgeMatch(row.scores, row.otherScores).kind === 'unclear'), page.notConvertible(), 'otherScores', 'Comparing with inactive and digital listings… ');
   for (const row of added) {
     if (row.state !== 'choose' || row.listingId) continue;
     const found = judgeMatch(row.scores, row.otherScores), taken = found.kind === 'taken' && listing(found.takenId);
     Object.assign(row, { ranked: found.ranked, likely: found.kind === 'match', listingId: found.listingId, takenId: taken ? found.takenId : null });
-    row.note = found.kind === 'match' ? 'Looks right. Check it, then tick the box.'
+    row.note = found.kind === 'match' ? 'Looks right. Check it, then tick the box.' + (/digital|download|printable/i.test(listing(found.listingId)?.title || '') ? ' Careful: the title says it is digital.' : '')
+      : taken?.why ? 'This artwork looks like it is on this listing, which is ' + (WHY[taken.why] || 'not active on Etsy') + '.'
       : taken ? 'This artwork looks like it is already on this listing' + (taken.artworkId ? ' (' + taken.artworkId + ')' : '') + ', which is ' + (taken.converted ? 'converted' : 'being converted') + '. Nothing to do here: remove it. To replace that listing\'s artwork, use Reconvert on its card below.'
-      : 'No clear match among the unconverted listings.' + otherShop(row.file.name) + ' Find its listing below, or remove it.';
+      : 'No clear match in this shop.' + otherShop(row.file.name) + ' Find its listing below, or remove it.';
   }
   render();
 }

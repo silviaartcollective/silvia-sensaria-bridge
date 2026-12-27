@@ -29,7 +29,7 @@ test('maps key destinations to Sensaria zones', () => {
 });
 
 test('matches Sensaria Basic shipping examples', () => {
-  assert.equal(basicShippingRateUsd({ format: 'P', size: '12x16', country: 'US', state: 'IL' }), 0);
+  assert.equal(basicShippingRateUsd({ format: 'P', size: '12x16', country: 'US', state: 'IL' }), 2.5);
   assert.equal(basicShippingRateUsd({ format: 'P', size: '12x16', country: 'CA', state: 'BC' }), 5);
   assert.equal(basicShippingRateUsd({ format: 'C', size: '30x40', country: 'CA', state: 'BC' }), 30);
   assert.equal(basicShippingRateUsd({ format: 'C', size: '40x60', country: 'CA', state: 'BC' }), 75);

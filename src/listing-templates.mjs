@@ -90,10 +90,23 @@ export function withInchSizeNote(text){
   lines.splice(at+1,0,INCH_SIZE_NOTE);
   return lines.join('\n');
 }
+// This shop's name in the "MORE ART FROM …" heading, also when a saved template
+// was copied from the other shop. Plain or bold capitals.
+const OWN_SHOP='SILVIA',OTHER_SHOP='JAPANDI';
+const boldCapitals=text=>text.replace(/[A-Z]/g,c=>String.fromCodePoint(0x1D400+c.charCodeAt(0)-65));
+const withOwnShopName=text=>[text=>text,boldCapitals].reduce((all,style)=>
+  all.replaceAll(style(OTHER_SHOP+' ART COLLECTIVE'),style(OWN_SHOP+' ART COLLECTIVE')),text);
+// A shop section link with only its section: in "&section_id=" a page can read
+// "&sect" as the sign §, which breaks the link.
+export function plainSectionLink(link){
+  const text=String(link||'').trim();
+  const id=/^https:\/\/(?:www\.)?etsy\.com\//i.test(text)&&/[?&](?:amp;)?section_id=(\d+)/.exec(text)?.[1];
+  return id?text.split(/[?#]/)[0]+'?section_id='+id:text;
+}
 // The description for a new listing: the orientation's template, else the built-in one.
 export function listingDescription(template,builtIn,{seoDescription='',shopSectionName='',shopSectionUrl=''}={}){
-  return withInchSizeNote(String(template?.description_template||builtIn))
+  return withInchSizeNote(withOwnShopName(String(template?.description_template||builtIn)))
     .replace(DESCRIPTION_PLACEHOLDER,seoDescription)
     .replace('{{SHOP_SECTION_NAME}}',shopSectionName)
-    .replace('{{SHOP_SECTION_URL}}',shopSectionUrl);
+    .replace('{{SHOP_SECTION_URL}}',()=>plainSectionLink(shopSectionUrl));
 }

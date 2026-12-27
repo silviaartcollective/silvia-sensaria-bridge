@@ -34,15 +34,13 @@
     }).filter(Boolean);
   }
   function refreshApplyButton() {
-    $('apply').disabled = scanning || updating || !matchesScannedTerms() ||
-      $('confirm').value.trim() !== 'UPDATE DESCRIPTIONS' || !selectedRows().length;
+    $('apply').disabled = scanning || updating || !matchesScannedTerms() || !selectedRows().length;
   }
   function invalidatePreview() {
     scannedTerms = null;
     matches = [];
     $('results').classList.add('hidden');
     $('count').textContent = 'Scan to preview changes';
-    $('confirm').value = '';
     refreshApplyButton();
   }
   function draw(items) {
@@ -66,7 +64,6 @@
       label.append(title, detail, before, after); row.append(box, label); root.append(row);
     }
     $('select-all').checked = true;
-    $('confirm').value = '';
     refreshApplyButton();
   }
   async function scan() {
@@ -114,11 +111,10 @@
     for (const box of document.querySelectorAll('.pick')) box.checked = e.target.checked;
     refreshApplyButton();
   });
-  $('confirm').addEventListener('input', refreshApplyButton);
   $('apply').addEventListener('click', async () => {
     if (scanning || updating || !matchesScannedTerms()) return;
     const selected = selectedRows();
-    if (!selected.length || $('confirm').value.trim() !== 'UPDATE DESCRIPTIONS') return;
+    if (!selected.length) return;
     const current = terms();
     const preview = 'Find: ' + current.findText.slice(0, 120) + '\nReplace: ' +
       (current.replaceText ? current.replaceText.slice(0, 120) : '(remove matched text)');
@@ -139,7 +135,6 @@
         '\nRun a new scan to verify the live descriptions.';
       showStatus(outcome, !!failures.length, 'apply-status');
       showStatus(outcome, !!failures.length);
-      $('confirm').value = '';
       scannedTerms = null; matches = [];
       $('results').classList.add('hidden');
     } catch (error) { showStatus(error.message || String(error), true, 'apply-status'); }

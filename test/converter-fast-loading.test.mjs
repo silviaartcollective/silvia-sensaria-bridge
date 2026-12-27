@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { isDigitalListing } from '../src/converter-safety.mjs';
 import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {originalEtsyCreationTimestamp,sortConverterListingsOldestFirst}
@@ -15,7 +16,7 @@ test('metadata API does not block on any Etsy image fetch; retains original orde
  const fragment=server.slice(start,end);
  let previews=0;
  const ctx=vm.createContext({
-  allShopListingsForPriceSync:async()=>[
+  isDigitalListing,loadEveryListing:async()=>[
    {listing_id:200,title:'New',state:'draft',original_creation_timestamp:1767225600},
    {listing_id:100,title:'Old',state:'active',original_creation_timestamp:1577836800}
   ],

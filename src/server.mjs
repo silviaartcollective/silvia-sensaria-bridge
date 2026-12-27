@@ -4,7 +4,7 @@ import { scanFirstPhotos, cropFirstPhotos, stopFirstPhotoJob, firstPhotoJobRunni
 import { createConverterMapUpdater, normalizeConverterMap } from './converter-map-store.mjs';
 import { createConverterCoordinator } from './converter-progress.mjs';
 import { oldOrderMatches, withConfirmedSkus } from './old-order-sku.mjs';
-import { createKeyedLock, CONVERSION_STAGES, ConversionCheckError, classifyConversionFailure, buildConverterBackup, backupHasOldVariants, restoreConverterBackup } from './converter-safety.mjs';
+import { createKeyedLock, CONVERSION_STAGES, ConversionCheckError, classifyConversionFailure, buildConverterBackup, backupHasOldVariants, restoreConverterBackup, isDigitalListing, DIGITAL_LISTING_MESSAGE, loadEveryListing } from './converter-safety.mjs';
 import { supplierArtworkLink, isSupplierArtworkPath, verifySupplierArtworkPath } from './supplier-artwork-link.mjs';
 import { supplierArtworkCopy } from './supplier-artwork-copy.mjs';
 import { planAddSize, addSizeToInventory } from './listing-add-size.mjs';
@@ -608,9 +608,14 @@ async function masterListingPage(session,offset=0){
 }
 
 async function converterListingRows(session) {
- const [listings, converterMap]=await Promise.all([
-  allShopListingsForPriceSync(session),loadListingConverterMap()
+ const [found, converterMap]=await Promise.all([
+  loadEveryListing((state,offset)=>withEtsyListingRetry(()=>getShopListings({shopId:session.shop.shop_id,keystring:session.keystring,
+   sharedSecret:session.sharedSecret,accessToken:session.accessToken,state,limit:100,offset}))),loadListingConverterMap()
  ]);
+ const convertible=item=>['active','draft'].includes(String(item.state))&&(!isDigitalListing(item)||Boolean(converterMap.listings?.[String(item.listing_id)]));
+ const listings=found.filter(convertible);
+ const notConvertible=found.filter(item=>!convertible(item)).map(item=>({listingId:Number(item.listing_id),title:String(item.title||''),
+  why:isDigitalListing(item)?'digital':String(item.state||'')}));
  const rows=listings.map(listing=>{
   const mapping=converterMap.listings?.[String(listing.listing_id)]||null;
   const originalCreationTimestamp=originalEtsyCreationTimestamp(listing);
@@ -632,7 +637,7 @@ async function converterListingRows(session) {
    restorable:mapping?.etsyBackup?.state==='writing'&&mapping.etsyBackup.complete!==false
   };
  });
- return { listings: sortConverterListingsOldestFirst(rows), converterMap };
+ return { listings: sortConverterListingsOldestFirst(rows), converterMap, notConvertible };
 }
 
 function sendJson(res, status, value) {
@@ -2917,6 +2922,8 @@ async function performListingConversion(body){
       }
       // Capture the full original description before mutating a Gelato listing.
       // This includes the shop-section heading and its direct Etsy URL.
+      // Before the backup and the first Etsy write.
+      if(isDigitalListing(listing))return conversionReply(409,{ok:false,error:DIGITAL_LISTING_MESSAGE});
       const originalListing=await getListing({
         listingId,keystring:session.keystring,sharedSecret:session.sharedSecret,
         accessToken:session.accessToken
@@ -3149,6 +3156,7 @@ async function converterPreview(listingId,{width,height}){
  const session=await getEtsySession(),auth={keystring:session.keystring,sharedSecret:session.sharedSecret,accessToken:session.accessToken};
  const listing=await activeOrDraftShopListing(session,listingId);
  if(!listing)throw Error('The Etsy listing is no longer active or draft.');
+ if(isDigitalListing(listing))throw Error(DIGITAL_LISTING_MESSAGE);
  const [inventory,shipping,map]=await Promise.all([getListingInventory({listingId,...auth}),cachedConverterShippingProfiles(session),loadListingConverterMap()]);
  const entry=map.listings[String(listingId)],saved=entry?.artworkId?await loadArtworkManifest(entry.artworkId).catch(()=>null):null;
  const known=saved?.status==='ready'?saved:width&&height?{orientation:width===height?'square':width>height?'landscape':'portrait',master:{width,height}}:null;
@@ -6710,7 +6718,8 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         listingCount: data.listings.length,
         convertedCount: data.listings.filter(item => item.converted).length,
-        listings: data.listings
+        listings: data.listings,
+        notConvertible: data.notConvertible
       });
     } catch (error) {
       return sendJson(res, 500, { ok: false, error: error?.message || String(error) });
@@ -6781,8 +6790,7 @@ const server = http.createServer(async (req, res) => {
       const useExistingMaster=body.useExistingMaster===true;
       if(!useExistingMaster&&!body.master?.filename)
        return sendJson(res,400,{ok:false,error:'Choose a new master artwork file.'});
-      const listings=await allShopListingsForPriceSync(session);
-      if(!listings.some(item=>Number(item.listing_id)===listingId))
+      if(!(await activeOrDraftShopListing(session,listingId)))
        return sendJson(res,404,{ok:false,error:'Etsy listing is not active or draft in this shop.'});
       if(useExistingMaster)
        return sendJson(res,200,{ok:true,...await reserveConverterArtworkRegeneration({
@@ -6855,6 +6863,7 @@ const server = http.createServer(async (req, res) => {
       if (!listing) {
         return sendJson(res, 404, { ok: false, error: 'That Etsy listing was not found in the Silvia shop.' });
       }
+      if (isDigitalListing(listing)) return sendJson(res, 409, { ok: false, error: DIGITAL_LISTING_MESSAGE });
 
       const converterMap = await loadListingConverterMap();
       const existing = converterMap.listings?.[String(listingId)];

@@ -124,7 +124,7 @@ function sensariaRecord(row) {
     productCost: item.productionCost,
     shippingCost: item.shippingCost,
     reason: total != null ? '' : 'No Sensaria comparison cost is configured for this variant.',
-    basis: 'Production + captured Basic shipping before tax/duties.',
+    basis: 'Production + captured Basic shipping before tax/duties.' + (item.checkShipping ? ' Shipping is what a real checkout came to, more than the published rate: check it before ordering.' : ''),
     meta: {
       productKey: item.productKey || '',
       friendlySku: item.friendlySku || '',
