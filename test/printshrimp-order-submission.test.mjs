@@ -223,7 +223,7 @@ test('automatic: switch-on time is kept across restarts and cleared when switche
 
 test('the server sweeps PrintShrimp orders with the app address Render provides', () => {
   const server = readFileSync(new URL('../src/server.mjs', import.meta.url), 'utf8');
-  assert.match(server, /autoSuppliers=\[submissionSettings\(\)\.autoEnabled\?'artelo':'',printShrimpSubmissionSettings\(\)\.autoEnabled\?'printshrimp':''\]/);
+  assert.match(server, /autoSuppliers=\[submissionSettings\(\)\.autoEnabled\?'artelo':'',printShrimpSubmissionSettings\(\)\.autoEnabled\?'printshrimp':'',\s*printifySubmissionSettings\(\)\.autoEnabled\?'printify':''\]/);
   assert.match(server, /base:String\(process\.env\.RENDER_EXTERNAL_URL\|\|process\.env\.APP_BASE_URL\|\|''\)/);
   assert.match(server, /await autoSubmitPrintShrimpOrder\(o\.receiptId,\{shopId,latestReceipt:latest,deps:autoPrintShrimpDeps\(\)\}\)/);
 });

@@ -253,8 +253,38 @@ export async function createPrintifyOrder(shopId, payload = {}) {
   }
 
   const id = await resolvePrintifyShopId(shopId);
+  // Creating the product with the order can take a while.
   return printifyRequest(`/shops/${encodeURIComponent(id)}/orders.json`, {
     method: 'POST',
-    body: payload
+    body: payload,
+    signal: AbortSignal.timeout(45000)
   });
+}
+
+const orderPath = async (orderId, action) => {
+  const id = String(orderId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{5,100}$/.test(id)) throw new Error('Valid Printify order ID required');
+  return '/shops/' + encodeURIComponent(await resolvePrintifyShopId()) + '/orders/' + encodeURIComponent(id) + '/' + action + '.json';
+};
+// The orders with this reference (external_id); Printify matches it exactly.
+export async function findPrintifyOrders(reference) {
+  const query = new URLSearchParams({ external_id: String(reference) });
+  const payload = await printifyRequest(`/shops/${encodeURIComponent(await resolvePrintifyShopId())}/orders.json?${query}`, { signal: AbortSignal.timeout(20000) });
+  if (!Array.isArray(payload?.data)) throw new Error('Printify returned no order list');
+  // Checked here too, in case the filter is ignored.
+  return payload.data.filter(order => String(order?.metadata?.shop_order_id ?? order?.external_id ?? '') === String(reference));
+}
+// Charges the Printify account.
+export async function sendPrintifyOrderToProduction(orderId) {
+  for (const name of ['FULFILLMENT_LIVE_SUBMISSION_ENABLED', 'PRINTIFY_FULFILLMENT_ENABLED'])
+    if (String(process.env[name] || '').trim().toLowerCase() !== 'true') throw new Error('Printify live order submission is disabled');
+  return printifyRequest(await orderPath(orderId, 'send_to_production'), { method: 'POST', signal: AbortSignal.timeout(20000) });
+}
+// Only an order that is not in production yet.
+export async function cancelPrintifyOrder(orderId) {
+  return printifyRequest(await orderPath(orderId, 'cancel'), { method: 'POST', signal: AbortSignal.timeout(20000) });
+}
+// Shipping prices in cents for these items to this address. Creates nothing.
+export async function getPrintifyShippingCost(payload) {
+  return printifyRequest(`/shops/${encodeURIComponent(await resolvePrintifyShopId())}/orders/shipping.json`, { method: 'POST', body: payload, signal: AbortSignal.timeout(20000) });
 }

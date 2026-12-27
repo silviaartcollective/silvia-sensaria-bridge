@@ -8,7 +8,7 @@ export const EU_COUNTRIES = new Set(['AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', '
   'LV', 'LT', 'LU', 'MT', 'NL', 'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'SE']);
 // Where each supplier ships from (ISO country).
 export const SUPPLIER_ORIGINS = { artelo: 'US', lumaprints: 'US', printshrimp: 'GB' };
-const SUPPLIER_NAMES = { artelo: 'Artelo', lumaprints: 'Lumaprints', printshrimp: 'PrintShrimp' };
+const SUPPLIER_NAMES = { artelo: 'Artelo', lumaprints: 'Lumaprints', printshrimp: 'PrintShrimp', printify: 'Printify' };
 
 export const etsyIossNumber = (env = process.env) => String(env.ETSY_IOSS_NUMBER || '').trim() || DEFAULT_ETSY_IOSS;
 const northernIreland = (country, zip) => country === 'GB' && /^\s*BT\d/i.test(String(zip || ''));

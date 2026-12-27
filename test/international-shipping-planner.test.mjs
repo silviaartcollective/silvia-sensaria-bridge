@@ -6,7 +6,7 @@ import {
 } from '../src/international-shipping-planner.mjs';
 
 test('40x60 large framed canvas respects different Sensaria zone shipping rates',()=>{
-  const rates={US:138,GB:0,CA:75,DE:75,AU:5,NZ:150,JP:600};
+  const rates={US:138,GB:0,CA:75,DE:75,AU:5,NZ:null,JP:null};
   for(const [country,cost] of Object.entries(rates)){
     const row=previewShippingCountry({format:'FC',size:'40x60',country});
     assert.equal(row.capturedBasicShippingUsd,cost,country);
@@ -21,8 +21,10 @@ test('high-priced routes and undeliverable countries stay excluded',()=>{
   assert.equal(ru.candidate,false);
   assert.equal(ru.capturedBasicShippingUsd,null);
   const nz=previewShippingCountry({country:'NZ',format:'FC',size:'40x60'});
-  assert.equal(nz.candidate,true);
-  assert.ok(nz.estimatedCustomerShippingUsd>150);
+  // Sensaria lists no rate for large canvases there any more (December 2026).
+  assert.equal(nz.candidate,false);
+  assert.equal(nz.estimatedCustomerShippingUsd,null);
+  assert.equal(previewShippingCountry({country:'NZ',format:'FC',size:'30x40'}).capturedBasicShippingUsd,30);
 });
 test('US pricing flags Alaska/Hawaii as different from mainland',()=>{
   const us=previewShippingCountry({country:'US',format:'FC',size:'40x60'});

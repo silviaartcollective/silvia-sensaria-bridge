@@ -11,6 +11,7 @@ import { planAddSize, addSizeToInventory } from './listing-add-size.mjs';
 import { checkRedoInput, createRedoRunner } from './listing-redo.mjs';
 import { listingIdFrom, checkCustomRequest, planCustomListing } from './custom-listing.mjs';
 import { renderCustomListingPage } from './custom-listing-page.mjs';
+import { previewPrintifyOrder, submitPrintifyOrder, verifyPrintifySubmission, autoSubmitPrintifyOrder, syncPrintifyAutoActivation, printifySubmissionSettings } from './printify-order-submission.mjs';
 import { previewLumaprintsOrder, submitLumaprintsOrderForReceipt, verifyLumaprintsSubmission } from './lumaprints-order-submission.mjs';
 import { renderListingRedoPage } from './listing-redo-page.mjs';
 import { SILVIA_SIZE_LABELS as ADD_SIZE_LABELS, silviaVariantSku as addSizeSku, retailPriceForProductKey as addSizePrice, productKeyFromVariationValues as addSizeKey, normalizeSize as addSizeNormalize, SILVIA_RETAIL_PRICE_LADDER_USD as ADD_SIZE_LADDER } from './variants.mjs';
@@ -55,7 +56,7 @@ import { syncArteloTracking, autoTrackingSettings, ARTELO_TRACKING_INTERVAL_MS }
 
 const TRACKING_SHOP_NAME="Silvia Art Collective";
 import { renderDescriptionUpdaterPage } from './description-updater-page.mjs';
-import { previewDescriptionUpdates, applyDescriptionUpdates, reviseCanvasThickness } from './description-updater.mjs';
+import { previewDescriptionUpdates, applyDescriptionUpdates, previewShopText, applyShopText, reviseCanvasThickness } from './description-updater.mjs';
 
 import { renderProductCreator } from './product-creator.mjs';
 import {getMockupJob,listMockupJobs,getPcMockupFolder,mockupFileKey,listMockupTemplates,getMockupTemplate,linkMockupArtwork} from './mockup-generator.mjs';
@@ -4777,11 +4778,11 @@ const server = http.createServer(async (req, res) => {
   // diagnose and artelo-preview only read; artelo-submit sends ONE order and
   // needs the live switches, the receipt in SUPPLIER_SUBMISSION_ALLOWED_RECEIPTS
   // and a typed confirmation. Nothing here runs on its own.
-  const submissionRoute=url.pathname.match(/^\/api\/fulfillment-review\/([1-9]\d{0,19})\/(diagnose|artelo-preview|artelo-submit|artelo-verify|submission-resolve|printshrimp-preview|printshrimp-submit|printshrimp-verify|lumaprints-preview|lumaprints-submit|lumaprints-verify)$/);
+  const submissionRoute=url.pathname.match(/^\/api\/fulfillment-review\/([1-9]\d{0,19})\/(diagnose|artelo-preview|artelo-submit|artelo-verify|submission-resolve|printshrimp-preview|printshrimp-submit|printshrimp-verify|lumaprints-preview|lumaprints-submit|lumaprints-verify|printify-preview|printify-submit|printify-verify)$/);
   if(submissionRoute){
     if(!requireAdminApi(req,res))return;
     const [,id,action]=submissionRoute;
-    const post=['artelo-submit','artelo-verify','submission-resolve','printshrimp-submit','printshrimp-verify','lumaprints-submit','lumaprints-verify'].includes(action);
+    const post=['artelo-submit','artelo-verify','submission-resolve','printshrimp-submit','printshrimp-verify','lumaprints-submit','lumaprints-verify','printify-submit','printify-verify'].includes(action);
     if(post!==(req.method==='POST'))return sendJson(res,405,{ok:false,error:'Method not allowed.'});
     if(post){
       const origin=String(req.headers.origin||'');
@@ -4799,6 +4800,7 @@ const server = http.createServer(async (req, res) => {
       if(action==='artelo-verify')return sendJson(res,200,{ok:true,...await verifyArteloSubmission(id)});
       if(action==='printshrimp-verify')return sendJson(res,200,{ok:true,...await verifyPrintShrimpSubmission(id)});
       if(action==='lumaprints-verify')return sendJson(res,200,{ok:true,...await verifyLumaprintsSubmission(id)});
+      if(action==='printify-verify')return sendJson(res,200,{ok:true,...await verifyPrintifySubmission(id)});
       if(action==='submission-resolve'){
         const submission=await resolveSubmission(id,await readJsonBody(req));
         // Moved to another supplier: an Order Tracking link to the old supplier's
@@ -4825,6 +4827,14 @@ const server = http.createServer(async (req, res) => {
       if(action==='lumaprints-preview'){
         const preview=await previewLumaprintsOrder(id,{shopId,latestReceipt:latest,deps:{...printShrimpDeps,supplierCopy:(asset,item)=>supplierArtworkCopy(asset,item,{sizeCrop:printShrimpSizeCrop})}});
         delete preview._payload;
+        return sendJson(res,200,{ok:true,preview});
+      }
+      // Printify (printify-order-submission.mjs): created, price-checked and sent to production in one go.
+      if(action==='printify-preview'||action==='printify-submit'){
+        const options={shopId,latestReceipt:latest,deps:{...printShrimpDeps,supplierCopy:(asset,item)=>supplierArtworkCopy(asset,item,{sizeCrop:printShrimpSizeCrop})}};
+        if(action==='printify-submit')return sendJson(res,200,{ok:true,submission:await submitPrintifyOrder(id,await readJsonBody(req),options)});
+        const preview=await previewPrintifyOrder(id,options);
+        delete preview._payload;delete preview._planSignature;
         return sendJson(res,200,{ok:true,preview});
       }
       if(action==='lumaprints-submit')
@@ -5201,7 +5211,7 @@ const server = http.createServer(async (req, res) => {
       }
       return sendJson(res, 200, {
         ok: true,
-        ...(await previewDescriptionUpdates(session, {
+        ...(body.shopText === true ? await previewShopText(session) : await previewDescriptionUpdates(session, {
           findText: body.findText, replaceText: body.replaceText
         }))
       });
@@ -5244,7 +5254,7 @@ const server = http.createServer(async (req, res) => {
       if (!scopes.has('listings_w') || !scopes.has('listings_r')) {
         return sendJson(res, 403, { ok: false, error: 'Etsy listings_r and listings_w required.' });
       }
-      return sendJson(res, 200, { ok: true, ...(await applyDescriptionUpdates(session, body.selections, { findText: body.findText, replaceText: body.replaceText })) });
+      return sendJson(res, 200, { ok: true, ...(body.shopText === true ? await applyShopText(session, body.selections) : await applyDescriptionUpdates(session, body.selections, { findText: body.findText, replaceText: body.replaceText })) });
     } catch (error) {
       return sendJson(res, 400, { ok: false, error: String(error?.message || error) });
     }
@@ -7860,11 +7870,16 @@ server.listen(port, '0.0.0.0', () => {
   // they print once paid (Auto-pay from wallet in PrintShrimp's settings).
   void syncPrintShrimpAutoActivation().then(since=>{if(since)console.log('[printshrimp auto-submit] on for orders placed since '+since);},
     error=>console.error('[printshrimp auto-submit] activation: '+String(error.message||error)));
+  // Printify too, with PRINTIFY_AUTO_SUBMIT_ENABLED=true (autoSubmitPrintifyOrder).
+  void syncPrintifyAutoActivation().then(since=>{if(since)console.log('[printify auto-submit] on for orders placed since '+since);},
+    error=>console.error('[printify auto-submit] activation: '+String(error.message||error)));
   // The artwork link PrintShrimp downloads needs this app's address; Render sets RENDER_EXTERNAL_URL.
   const autoPrintShrimpDeps=()=>({trackingRecord:readTrackingRecord,smallerArtwork:printShrimpSizeCrop,
     publicArtworkUrl:key=>supplierArtworkLink({key,base:String(process.env.RENDER_EXTERNAL_URL||process.env.APP_BASE_URL||'')})});
-  const autoSuppliers=[submissionSettings().autoEnabled?'artelo':'',printShrimpSubmissionSettings().autoEnabled?'printshrimp':''].filter(Boolean);
-  if(autoSuppliers.length){
+  const autoSuppliers=[submissionSettings().autoEnabled?'artelo':'',printShrimpSubmissionSettings().autoEnabled?'printshrimp':'',
+    printifySubmissionSettings().autoEnabled?'printify':''].filter(Boolean);
+  const printifyOn=printifySubmissionSettings().masterEnabled&&printifySubmissionSettings().printifyEnabled;
+  if(autoSuppliers.length||printifyOn){
     let sweeping=false;
     const sweep=async()=>{
       if(sweeping)return;sweeping=true;
@@ -7872,16 +7887,27 @@ server.listen(port, '0.0.0.0', () => {
         const session=await getEtsySession(),shopId=Number(session.shop.shop_id);
         const {orders}=await listOrders();
         const candidates=orders.filter(o=>!o.error&&autoSuppliers.includes(o.supplier)&&o.status==='awaiting_supplier_approval'&&o.paid&&!o.shipped).slice(0,10);
+        // Orders created at Printify that were not in production yet: finished here.
+        if(printifyOn)for(const o of orders.filter(o=>!o.error&&o.supplier==='printify'&&o.status==='supplier_submitted'&&!o.shipped).slice(0,25)){
+          try{
+            const before=await ledgerStore().read(o.receiptId);
+            if(before?.provider!=='printify'||before.production==='sent')continue;
+            const {record}=await verifyPrintifySubmission(o.receiptId);
+            if(record?.production!==before.production)console.log('[printify] '+o.receiptId+': '+(record?.production||record?.state)+(record?.productionNote?' · '+record.productionNote:''));
+          }catch(error){console.error('[printify] '+o.receiptId+': '+String(error.message||error));}
+        }
         for(const o of candidates){
           try{
             const latest=await getShopReceipt({shopId,receiptId:o.receiptId,keystring:session.keystring,sharedSecret:session.sharedSecret,accessToken:session.accessToken});
             if(!Array.isArray(latest.transactions)||!latest.transactions.length)latest.transactions=await receiptTransactions(session,o.receiptId);
-            const printShrimp=o.supplier==='printshrimp',label=printShrimp?'printshrimp':'artelo';
-            const result=printShrimp
+            const printShrimp=o.supplier==='printshrimp',printify=o.supplier==='printify',label=o.supplier;
+            const result=printify
+              ?await autoSubmitPrintifyOrder(o.receiptId,{shopId,latestReceipt:latest,deps:{...autoPrintShrimpDeps(),supplierCopy:(asset,item)=>supplierArtworkCopy(asset,item,{sizeCrop:printShrimpSizeCrop})}})
+              :printShrimp
               ?await autoSubmitPrintShrimpOrder(o.receiptId,{shopId,latestReceipt:latest,deps:autoPrintShrimpDeps()})
               :await autoSubmitArteloOrder(o.receiptId,{shopId,latestReceipt:latest,deps:{trackingRecord:readTrackingRecord}});
-            if(!['before_switch_on','already_held','not_artelo','not_printshrimp','off'].includes(result.status))
-              console.log('['+label+' auto-submit] '+o.receiptId+': '+result.status+(result.record?' · '+(printShrimp?'PrintShrimp':'Artelo')+' order '+(result.record.supplierOrderId||'(no ID)'):'')+(result.reasons?' · '+result.reasons.join(' '):''));
+            if(!['before_switch_on','already_held','not_artelo','not_printshrimp','not_printify','off'].includes(result.status))
+              console.log('['+label+' auto-submit] '+o.receiptId+': '+result.status+(result.record?' · '+(printify?'Printify':printShrimp?'PrintShrimp':'Artelo')+' order '+(result.record.supplierOrderId||'(no ID)'):'')+(result.reasons?' · '+result.reasons.join(' '):''));
           }catch(error){console.error('[auto-submit] '+o.receiptId+': '+String(error.message||error));}
         }
       }catch(error){console.error('[auto-submit] sweep failed: '+String(error.message||error));}

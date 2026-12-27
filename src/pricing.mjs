@@ -129,7 +129,7 @@ export function sensariaPlanningShipping(group, zone, publishedUsd) {
 }
 // When a zone's published rates were read.
 export const sensariaRatesReadAt = zone =>
-  (shipping.source.updates || []).filter(update => update.zone === zone).map(update => update.capturedAt).sort().at(-1) || '2026-10-07';
+  (shipping.source.updates || []).filter(update => update.zone === zone || update.zone === 'all').map(update => update.capturedAt).sort().at(-1) || '2026-10-07';
 
 export function basicShippingRateUsd({ format, size, country, state = '' }) {
   const zone = shippingZoneForAddress({ country, state });

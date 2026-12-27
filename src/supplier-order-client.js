@@ -83,6 +83,19 @@ function lumaprintsPreviewText(p){
   ...((p.switches||[]).length?['Not authorized yet:',...p.switches.map(b=>' • '+b)]:['Authorized for this one order.'])
  ].join('\n');
 }
+// Printify's price for the order, and what it will make.
+function printifyPreviewText(p){
+ const a=p.address||{},c=p.expectedCost||{};
+ return [
+  ...(p.items||[]).map((i,n)=>line('Item '+(n+1),(i.quantity>1?i.quantity+' × ':'')+i.artworkId+' '+i.size+' · '+i.product+' · '+i.variant+' · made by '+i.printer+' · '+money(i.productionUsd)+
+   '\n    artwork '+i.artwork.key+' ('+i.artwork.width+'×'+i.artwork.height+')')),
+  line('Ship to',[[a.first_name,a.last_name].filter(Boolean).join(' '),a.address1,a.address2,a.city,a.region,a.zip,a.country].filter(Boolean).join(', ')),
+  line('Price',c.totalUsd!=null?money(c.totalUsd)+' = production '+money(c.productionUsd)+' + shipping '+money(c.shippingUsd)+', before tax':'not known'),
+  ...(p.customsNote?['Customs (IOSS): '+p.customsNote]:[]),
+  ...((p.blockers||[]).length?['Cannot be ordered yet:',...p.blockers.map(b=>' • '+b)]:[]),
+  ...((p.switches||[]).length?['Switched off in Render:',...p.switches.map(b=>' • '+b)]:[])
+ ].join('\n');
+}
 const SUPPLIER_LABELS={artelo:'Artelo',printshrimp:'PrintShrimp',lumaprints:'Lumaprints'};
 const SUPPLIER_SWITCHES={artelo:'ARTELO_FULFILLMENT_ENABLED',printshrimp:'PRINTSHRIMP_FULFILLMENT_ENABLED',lumaprints:'LUMAPRINTS_FULFILLMENT_ENABLED'};
 // mount(root, { receipt: () => '<receipt id>', report: (message, isError) => {} });
@@ -100,7 +113,9 @@ function mount(root,{receipt,report:pageReport}){
   '<button type="button" data-so="ps-preview">Preview PrintShrimp order</button>'+
   '<button type="button" data-so="ps-verify">Check PrintShrimp status</button>'+
   '<button type="button" data-so="lm-preview">Preview Lumaprints order</button>'+
-  '<button type="button" data-so="lm-verify">Check Lumaprints status</button></div>'+
+  '<button type="button" data-so="lm-verify">Check Lumaprints status</button>'+
+  '<button type="button" data-so="pf-order" style="background:#303a30;color:#fff;border-color:#303a30">Order with Printify</button>'+
+  '<button type="button" data-so="pf-verify">Check Printify status</button></div>'+
   '<div data-so="status" role="status" aria-live="polite" style="font-size:13px;margin:4px 0"></div>'+
   '<pre data-so="out" hidden style="white-space:pre-wrap;background:#f6f5f0;padding:12px;border-radius:8px;font-size:13px;margin:8px 0"></pre>'+
   '<div data-so="submit-box" hidden><p data-so="submit-note" style="color:#835d2c;background:#f6edda;padding:10px 12px;border-radius:8px;font-size:13px"></p>'+
@@ -166,6 +181,26 @@ function mount(root,{receipt,report:pageReport}){
   phrase=p.confirmation;
   report(p.ready?'Ready to submit this one order to Lumaprints.':'Not ready to submit; see the list. Nothing was sent.',!p.ready&&p.blockers.length>0);
  }));
+ // One OK with the price: the app creates the order, checks Printify's price and sends it to production.
+ const printifyResult=r=>r.state==='rejected'?'Not ordered. '+(r.lastError||'')
+  :r.production==='sent'||r.production==='sending'?'Ordered at Printify and sent to production (order '+r.supplierOrderId+(r.chargedUsd?', '+money(r.chargedUsd)+' before tax':'')+'). Tracking follows when it ships.'
+  :'Created at Printify (order '+r.supplierOrderId+'). '+(r.productionNote||'Not in production yet.');
+ const orderWithPrintify=async id=>{
+  report('Checking the order and Printify’s price. This can take a minute. Nothing is ordered yet…');
+  const {preview:p}=await api(path(id,'printify-preview'));
+  out(printifyPreviewText(p));
+  if(!p.ready){report('Not ordered. '+[...p.blockers,...p.switches.map(s=>'In Render: '+s+'.')].join(' '),true);return;}
+  if(!window.confirm('Order '+id+' from Printify now?\n\n'+p.items.map(i=>i.quantity+' × '+i.artworkId+' · '+i.variant).join('\n')+'\nShip to '+[p.address.first_name,p.address.last_name].join(' ')+', '+p.address.city+', '+p.address.country+
+   '\nPrice '+money(p.expectedCost.totalUsd)+' plus tax\n'+(p.customsNote?'\n'+p.customsNote+'\n':'')+'\nOK places a real, paid order.')){report('Nothing was ordered.');return;}
+  report('Ordering at Printify. Keep this page open for a minute…');
+  const {submission}=await api(path(id,'printify-submit'),{confirm:p.confirmation,expectedUsd:p.expectedCost.totalUsd});
+  report(printifyResult(submission),submission.state==='rejected'||submission.production==='attention');
+ };
+ el('pf-order').addEventListener('click',run(orderWithPrintify));
+ el('pf-verify').addEventListener('click',run(async id=>{
+  const d=await api(path(id,'printify-verify'),{});
+  report(d.found?printifyResult(d.record)+(d.status?' Status: '+d.status+'.':''):(d.note||'Printify has no order for this receipt.'),d.record?.production==='attention');
+ }));
  el('lm-verify').addEventListener('click',run(async id=>{
   const d=await api(path(id,'lumaprints-verify'),{});
   report(d.found?'Lumaprints has '+d.reference+' (order '+d.orderId+')'+(d.status?': '+d.status:'')+'.':(d.note||'Lumaprints has no order for this receipt.'));
@@ -210,11 +245,12 @@ function mount(root,{receipt,report:pageReport}){
   const cancelled=moveRecord&&['submitted','accepted'].includes(moveRecord.state);
   const toLabel=(MOVE_SUPPLIERS.find(([value])=>value===to)||[])[1]||to;
   if(!window.confirm(cancelled?'Has '+moveRecord.provider+' confirmed that order '+id+' is cancelled?\n\nOK moves it to '+toLabel+'. If it is not cancelled yet, you could pay twice.'
-   :'Move order '+id+' to '+toLabel+'?\n\nNothing is ordered by this.'))return;
+   :'Move order '+id+' to '+toLabel+'?\n\n'+(to==='printify'?'Next you see the price and can order it.':'Nothing is ordered by this.')))return;
   const body=cancelled?{outcome:'cancelled',confirm:movePhrase(id,to),moveTo:to}:{outcome:'reassign',provider:to,confirm:movePhrase(id,to)};
   const d=await api(path(id,'submission-resolve'),body);
   moveRecord=d.submission;
-  report('This order is now assigned to '+d.submission.provider+'.'+(d.trackingLink?.released?' Its Order Tracking link to '+d.trackingLink.supplier+' order '+d.trackingLink.supplierOrderId+' was removed.':d.trackingLink?.reason?' '+d.trackingLink.reason:'')+' Order it there, then link the supplier order in Order Tracking.');
+  report('This order is now assigned to '+d.submission.provider+'.'+(d.trackingLink?.released?' Its Order Tracking link to '+d.trackingLink.supplier+' order '+d.trackingLink.supplierOrderId+' was removed.':d.trackingLink?.reason?' '+d.trackingLink.reason:'')+''+(to==='printify'?'':' Order it there, then link the supplier order in Order Tracking.'));
+  if(to==='printify'){showSupplier('printify');await orderWithPrintify(id);}
  }));
  // An order under an old Gelato SKU: what each item is now, to be confirmed.
  let oldSkuFor='';
@@ -251,8 +287,9 @@ function mount(root,{receipt,report:pageReport}){
  const showArtelo=on=>{for(const b of root.querySelectorAll('[data-artelo]'))b.hidden=!on;if(!on)el('submit-box').hidden=true;};
  // Only the approved supplier's buttons (Diagnose always).
  const showSupplier=name=>{showArtelo(name==='artelo');el('ps-preview').hidden=name!=='printshrimp';el('ps-verify').hidden=name!=='printshrimp';
-  el('lm-preview').hidden=name!=='lumaprints';el('lm-verify').hidden=name!=='lumaprints';};
+  el('lm-preview').hidden=name!=='lumaprints';el('lm-verify').hidden=name!=='lumaprints';
+  el('pf-order').hidden=name!=='printify';el('pf-verify').hidden=name!=='printify';};
  return {reset,showArtelo,showSupplier,showOldSku};
 }
-window.SupplierOrderPanel={mount,diagnosisText,previewText,printShrimpPreviewText,lumaprintsPreviewText};
+window.SupplierOrderPanel={mount,diagnosisText,previewText,printShrimpPreviewText,lumaprintsPreviewText,printifyPreviewText};
 })();

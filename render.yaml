@@ -61,6 +61,12 @@ services:
         sync: false
       - key: PRINTIFY_FULFILLMENT_ENABLED
         sync: false
+      # New orders recommended to Printify, sent without an OK (up to
+      # PRINTIFY_AUTO_SUBMIT_DAILY_LIMIT a day, default 5).
+      - key: PRINTIFY_AUTO_SUBMIT_ENABLED
+        sync: false
+      - key: PRINTIFY_AUTO_SUBMIT_DAILY_LIMIT
+        sync: false
       - key: PRINTIFY_API_TOKEN
         sync: false
       - key: PRINTIFY_API_URL
