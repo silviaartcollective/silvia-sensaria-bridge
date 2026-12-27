@@ -15,7 +15,7 @@ import { readTrackingRecord, linkTrackingOrder, checkSupplierTracking, sendStage
 export const ARTELO_TRACKING_INTERVAL_MS = 60 * 60 * 1000;
 const MAX_AGE_MS = 60 * 24 * 60 * 60 * 1000;
 const PER_RUN = 25;
-const TRACKED_SUPPLIERS = ['artelo', 'printshrimp', 'lumaprints'];
+const TRACKED_SUPPLIERS = ['artelo', 'printshrimp', 'lumaprints', 'printify'];
 const flag = (env, name) => String(env[name] || '').trim().toLowerCase();
 
 export function autoTrackingSettings(env = process.env) {
@@ -53,6 +53,8 @@ export async function syncArteloTracking(session, { deps = {} } = {}) {
     // Only orders this app sent to Artelo, PrintShrimp or Lumaprints, confirmed with an order ID.
     const supplier = record?.provider;
     if (!TRACKED_SUPPLIERS.includes(supplier) || !['submitted', 'accepted'].includes(record.state) || !record.supplierOrderId) continue;
+    // Created at Printify but not in production yet: nothing to track.
+    if (supplier === 'printify' && !['sent', 'sending'].includes(record.production)) continue;
     if (d.now() - Date.parse(record.updatedAt || record.createdAt) > MAX_AGE_MS) continue;
     try {
       let tracking = await d.readTracking(id);

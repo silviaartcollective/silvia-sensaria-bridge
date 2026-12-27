@@ -395,7 +395,9 @@ test('the server sends automatically only inside the ARTELO_AUTO_SUBMIT_ENABLED 
   assert.equal((server.match(/autoSubmitArteloOrder\(/g) || []).length, 1);
   // One sweep for Artelo and PrintShrimp: Artelo orders only when ARTELO_AUTO_SUBMIT_ENABLED is on.
   assert.match(server, /const autoSuppliers=\[submissionSettings\(\)\.autoEnabled\?'artelo':''/);
-  const sweep = server.indexOf('if(autoSuppliers.length){');
+  const sweep = server.indexOf('for(const o of candidates){');
+  // The sweep also finishes Printify orders; only a supplier whose own switch is on gets orders sent by itself.
+  assert.match(server, /const candidates=orders\.filter\(o=>!o\.error&&autoSuppliers\.includes\(o\.supplier\)&&o\.status==='awaiting_supplier_approval'&&o\.paid&&!o\.shipped\)/);
   assert.ok(sweep > 0 && server.indexOf('autoSubmitArteloOrder(') > sweep);
   for (const file of ['src/auto-fulfillment.mjs', 'src/regular-order-routing.mjs'])
     assert.doesNotMatch(read(file), /autoSubmitArteloOrder/, file);

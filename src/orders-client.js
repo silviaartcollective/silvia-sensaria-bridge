@@ -158,6 +158,8 @@ async function openOrder(id){
         ? (review.status==='approved_for_manual_order'
           ? 'Approved · Preview the PrintShrimp order below, then submit this one order once it is authorized in Render'
           : 'Approve this supplier on Fulfillment Review first, then preview and submit the PrintShrimp order below')
+        : supplier==='printify'
+          ? 'Press Order with Printify below. The app shows the price, then places and pays for the order'
         : 'Manual supplier order · Place this order in the '+(plan.provider||supplier)+' dashboard; the app cannot submit it there yet';
   $('supplier-order-row').classList.remove('hidden');
   supplierPanel?.reset();

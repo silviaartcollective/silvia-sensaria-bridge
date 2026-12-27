@@ -195,3 +195,22 @@ test('an order moves to another supplier with one OK; a changed order needs a ne
   page.panelEl('submit').click(); await tick();
   assert.equal(messages.at(-1), 'Preview this order first.');
 });
+
+test('moving an order to Printify shows its price and orders it with one more OK', async () => {
+  const preview = { ready: true, blockers: [], switches: [], confirmation: 'SUBMIT 4217901308 TO PRINTIFY', address: { first_name: 'Ada', last_name: 'B', city: 'Austin', country: 'US' },
+    items: [{ quantity: 1, artworkId: 'A1', size: '40x60', product: 'Canvas', variant: '40x60 Black', printer: 'Choice', productionUsd: 184.61, artwork: { key: 'k', width: 2, height: 3 } }], expectedCost: { totalUsd: 317.7, productionUsd: 184.61, shippingUsd: 133.09 } };
+  const page = fakeSandbox({ responses: { '/diagnose': { ok: true, diagnosis: { submission: null } }, '/submission-resolve': { ok: true, submission: { provider: 'printify', state: 'prepared' } },
+    '/printify-preview': { ok: true, preview }, '/printify-submit': { ok: true, submission: { state: 'submitted', production: 'sent', supplierOrderId: 'p1', chargedUsd: 317.7 } } } });
+  page.run(clientSource);
+  const asked = [], messages = []; page.sandbox.confirm = text => { asked.push(text); return true; }; page.sandbox.window.confirm = page.sandbox.confirm;
+  page.sandbox.SupplierOrderPanel.mount(page.byName('supplier-order-panel'), { receipt: () => '4217901308', report: m => messages.push(m) });
+  page.panelEl('move-to').value = 'printify';
+  page.panelEl('move').click(); for (let i = 0; i < 6; i++) await tick();
+  assert.equal(asked.length, 2); assert.match(asked[1], /Price \$317\.70 plus tax/); assert.match(asked[1], /real, paid order/);
+  assert.deepEqual(page.requests.at(-1).body, { confirm: 'SUBMIT 4217901308 TO PRINTIFY', expectedUsd: 317.7 });
+  assert.match(messages.at(-1), /sent to production \(order p1, \$317\.70 before tax\)/);
+  // Declined: nothing is ordered.
+  page.sandbox.window.confirm = () => false;
+  const before = page.requests.length; page.panelEl('pf-order').click(); for (let i = 0; i < 4; i++) await tick();
+  assert.equal(page.requests.length, before + 1); assert.equal(messages.at(-1), 'Nothing was ordered.');
+});
