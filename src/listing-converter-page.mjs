@@ -108,7 +108,7 @@ const workerStatus=document.getElementById('worker-status');
 const search=document.getElementById('search');
 const refresh=document.getElementById('refresh');
 const launchWorker=document.getElementById('launch-worker');
-let listingData=[],queueJobs=[];
+let listingData=[],notConvertible=[],queueJobs=[];
 
 // The batch counter: every listing started counts, and when none is still
 // working it says Done. The next listing started after that begins a new batch.
@@ -608,7 +608,7 @@ function renderCards(){
   const visible=listingData.filter(item=>q?String(item.title||'').toLowerCase().includes(q)||String(item.listingId).includes(q):filter==='all'||groupOf(item)===filter)
    .map((item,index)=>({item,index})).sort((a,b)=>(a.item.converted?0:ordersOf(a.item).orders)<(b.item.converted?0:ordersOf(b.item).orders)?1:
     (a.item.converted?0:ordersOf(a.item).orders)>(b.item.converted?0:ordersOf(b.item).orders)?-1:a.index-b.index).map(row=>row.item);
-  listStatus.textContent=visible.length+' of '+listingData.length+' Etsy listings shown';
+  listStatus.textContent=visible.length+' of '+listingData.length+' Etsy listings shown'+(notConvertible.length?' · '+notConvertible.length+' not listed here: digital, inactive, sold out or expired':'');
 
   for(const item of visible){
     const card=document.createElement('article');
@@ -913,6 +913,7 @@ async function loadListings(){
     const d=await r.json();
     if(!r.ok)throw new Error(d.error||'Could not load listings');
     const previous=new Map(listingData.map(item=>[Number(item.listingId),item]));
+    notConvertible=d.notConvertible||[];
     listingData=(d.listings||[]).map(item=>{
       const before=previous.get(Number(item.listingId));
       return before?.imageLoaded&&!before.imageError
@@ -933,7 +934,7 @@ async function loadListings(){
 
 search.addEventListener('input',renderCards);
 // What converter-bulk-client.js uses from this page.
-window.ConverterPage={skuPrefix:'SAC',listings:()=>listingData,busy:id=>['working'].includes(groupOf({listingId:id})),withSetupSlot,requestJsonRetry,putFile,launchWorkerIfOffline,
+window.ConverterPage={skuPrefix:'SAC',listings:()=>listingData,notConvertible:()=>notConvertible,busy:id=>['working'].includes(groupOf({listingId:id})),withSetupSlot,requestJsonRetry,putFile,launchWorkerIfOffline,
  preview:showPreview,refresh:refreshProgress};
 refresh.addEventListener('click',loadListings);
 refreshWorker();
