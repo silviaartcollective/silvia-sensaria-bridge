@@ -5,7 +5,7 @@
     "capturedAt": "2026-09-17T20:43:49.414Z",
     "currency": "USD",
     "chargeBasis": "per item",
-    "updates": [{"zone": "1A", "capturedAt": "2026-12-25", "note": "New mainland US rates read by the shop owner. Other zones are still the October rates."}]
+    "updates": [{"zone": "all", "capturedAt": "2026-12-26", "note": "Full scan of every zone and product by the shop owner. Large canvases have no listed rate to zones 4, 5 and rest of world any more."}]
   },
   "policy": {
     "customerShipping": "free_shipping_absorbed",
@@ -28,7 +28,7 @@
     "Default": {"1A":2.5,"1B":0,"1C":0,"2A":5,"2B":5,"3A":10,"3B":10,"4":15,"4NZ":15,"5":45,"ROW":100},
     "Rolled Substrates": {"1A":2.5,"1B":0,"1C":0,"2A":5,"2B":5,"3A":5,"3B":5,"4":5,"4NZ":5,"5":25,"ROW":25},
     "Canvas Medium": {"1A":9.75,"1B":0,"1C":30,"2A":30,"2B":5,"3A":30,"3B":100,"4":30,"4NZ":30,"5":45,"ROW":100},
-    "Canvas Large": {"1A":71.25,"1B":0,"1C":75,"2A":75,"2B":5,"3A":150,"3B":300,"4":150,"4NZ":150,"5":150,"ROW":600},
+    "Canvas Large": {"1A":71.25,"1B":0,"1C":75,"2A":75,"2B":5,"3A":150,"3B":300,"4":null,"4NZ":null,"5":null,"ROW":null},
     "Canvas Oversized": {"1A":120,"1B":50,"1C":125,"2A":125,"2B":50,"3A":null,"3B":null,"4":null,"4NZ":null,"5":null,"ROW":null}
   },
   "zones": {
