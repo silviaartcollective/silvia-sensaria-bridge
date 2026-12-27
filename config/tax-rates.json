@@ -11,6 +11,11 @@
     "note": "Only use a stored rate when it has been verified against Sensaria GO for the relevant destination/account. Otherwise require a manual tax-rate override and do not present after-tax profit as exact."
   },
   "observedRates": {
+    "US-OH": {
+      "rate": 0.0675,
+      "status": "verified_checkout",
+      "note": "December 2026 checkout to Ohio: product tax 15.75 on 233.31 (6.75%). County rates in Ohio differ."
+    },
     "CA-BC": {
       "rate": 0.05,
       "status": "verified_checkout",
