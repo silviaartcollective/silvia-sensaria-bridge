@@ -55,7 +55,7 @@ import { syncArteloTracking, autoTrackingSettings, ARTELO_TRACKING_INTERVAL_MS }
 
 const TRACKING_SHOP_NAME="Silvia Art Collective";
 import { renderDescriptionUpdaterPage } from './description-updater-page.mjs';
-import { previewDescriptionUpdates, applyDescriptionUpdates, reviseCanvasThickness } from './description-updater.mjs';
+import { previewDescriptionUpdates, applyDescriptionUpdates, previewShopText, applyShopText, reviseCanvasThickness } from './description-updater.mjs';
 
 import { renderProductCreator } from './product-creator.mjs';
 import {getMockupJob,listMockupJobs,getPcMockupFolder,mockupFileKey,listMockupTemplates,getMockupTemplate,linkMockupArtwork} from './mockup-generator.mjs';
@@ -5201,7 +5201,7 @@ const server = http.createServer(async (req, res) => {
       }
       return sendJson(res, 200, {
         ok: true,
-        ...(await previewDescriptionUpdates(session, {
+        ...(body.shopText === true ? await previewShopText(session) : await previewDescriptionUpdates(session, {
           findText: body.findText, replaceText: body.replaceText
         }))
       });
@@ -5244,7 +5244,7 @@ const server = http.createServer(async (req, res) => {
       if (!scopes.has('listings_w') || !scopes.has('listings_r')) {
         return sendJson(res, 403, { ok: false, error: 'Etsy listings_r and listings_w required.' });
       }
-      return sendJson(res, 200, { ok: true, ...(await applyDescriptionUpdates(session, body.selections, { findText: body.findText, replaceText: body.replaceText })) });
+      return sendJson(res, 200, { ok: true, ...(body.shopText === true ? await applyShopText(session, body.selections) : await applyDescriptionUpdates(session, body.selections, { findText: body.findText, replaceText: body.replaceText })) });
     } catch (error) {
       return sendJson(res, 400, { ok: false, error: String(error?.message || error) });
     }
