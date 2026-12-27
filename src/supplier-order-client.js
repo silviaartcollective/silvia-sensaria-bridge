@@ -105,20 +105,20 @@ function mount(root,{receipt,report:pageReport}){
   '<pre data-so="out" hidden style="white-space:pre-wrap;background:#f6f5f0;padding:12px;border-radius:8px;font-size:13px;margin:8px 0"></pre>'+
   '<div data-so="submit-box" hidden><p data-so="submit-note" style="color:#835d2c;background:#f6edda;padding:10px 12px;border-radius:8px;font-size:13px"></p>'+
   '<label style="display:block;padding:6px 0;font-size:13px"><input type="checkbox" data-so="dashboard"> <span data-so="dashboard-label"></span></label>'+
-  '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input data-so="confirm" type="text" autocomplete="off" aria-label="Confirmation" style="padding:9px;border:1px solid #ccc;border-radius:8px;min-width:280px">'+
+  '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'+
   '<button type="button" data-so="submit" style="background:#303a30;color:#fff;border-color:#303a30">Submit this order to Artelo</button></div></div>'+
   // Moving the order to another supplier (assigned elsewhere, or cancelled there).
   '<details data-so="move-box" style="margin-top:10px;font-size:13px"><summary style="cursor:pointer;font-weight:600">Move this order to another supplier</summary>'+
   '<p data-so="move-note" style="margin:8px 0;color:#555">For an order assigned to one supplier (e.g. its Sensaria CSV was downloaded) that is going to another, or that the supplier cancelled. Cancel it with the first supplier before you order it anywhere else.</p>'+
   '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select data-so="move-to" aria-label="New supplier" style="padding:9px;border:1px solid #ccc;border-radius:8px">'+
   '<option value="">Choose the new supplier…</option>'+MOVE_SUPPLIERS.map(([v,l])=>'<option value="'+v+'">'+l+'</option>').join('')+'</select>'+
-  '<input data-so="move-confirm" type="text" autocomplete="off" aria-label="Move confirmation" style="padding:9px;border:1px solid #ccc;border-radius:8px;min-width:280px">'+
   '<button type="button" data-so="move">Move order</button></div></details>';
  const el=name=>root.querySelector('[data-so="'+name+'"]');
  // The supplier the submit step sends to: the last one previewed.
- let supplier='artelo';
+ // phrase: what the server needs to hear, for the order that was previewed.
+ let supplier='artelo',phrase='';
  const useSupplier=name=>{
-  supplier=name;const label=SUPPLIER_LABELS[name];
+  supplier=name;phrase='';const label=SUPPLIER_LABELS[name];
   el('submit-note').textContent='Sends this ONE order to '+label+' for production and payment. It needs FULFILLMENT_LIVE_SUBMISSION_ENABLED and '+
    SUPPLIER_SWITCHES[name]+' set to true and this receipt listed in SUPPLIER_SUBMISSION_ALLOWED_RECEIPTS (or all) in Render. No other order is sent, and a failed or uncertain submission is never repeated on its own.';
   el('dashboard-label').textContent='I checked the '+label+' dashboard and it has no order for this receipt.';
@@ -145,7 +145,7 @@ function mount(root,{receipt,report:pageReport}){
   const d=await api(path(id,'artelo-preview')),p=d.preview;
   out(previewText(p));
   el('submit-box').hidden=Boolean(p.blockers.length);
-  el('confirm').placeholder='Type '+p.confirmation;
+  phrase=p.confirmation;
   report(p.ready?'Ready to submit this one order.':'Not ready to submit; see the list. Nothing was sent.',!p.ready&&p.blockers.length>0);
  }));
  el('ps-preview').addEventListener('click',run(async id=>{
@@ -154,7 +154,7 @@ function mount(root,{receipt,report:pageReport}){
   const d=await api(path(id,'printshrimp-preview')),p=d.preview;
   out(printShrimpPreviewText(p));
   el('submit-box').hidden=Boolean(p.blockers.length);
-  el('confirm').placeholder='Type '+p.confirmation;
+  phrase=p.confirmation;
   report(p.ready?'Ready to submit this one order to PrintShrimp.':'Not ready to submit; see the list. Nothing was sent.',!p.ready&&p.blockers.length>0);
  }));
  el('lm-preview').addEventListener('click',run(async id=>{
@@ -163,7 +163,7 @@ function mount(root,{receipt,report:pageReport}){
   const d=await api(path(id,'lumaprints-preview')),p=d.preview;
   out(lumaprintsPreviewText(p));
   el('submit-box').hidden=Boolean(p.blockers.length);
-  el('confirm').placeholder='Type '+p.confirmation;
+  phrase=p.confirmation;
   report(p.ready?'Ready to submit this one order to Lumaprints.':'Not ready to submit; see the list. Nothing was sent.',!p.ready&&p.blockers.length>0);
  }));
  el('lm-verify').addEventListener('click',run(async id=>{
@@ -182,34 +182,38 @@ function mount(root,{receipt,report:pageReport}){
  el('submit').addEventListener('click',run(async id=>{
   const label=SUPPLIER_LABELS[supplier];
   if(!el('dashboard').checked)throw Error('Check the '+label+' dashboard first and tick the box.');
+  if(!phrase.includes(' '+id+' '))throw Error('Preview this order first.');
   if(!window.confirm('Send receipt '+id+' to '+label+' for production now? This places a real, paid order.'))return;
-  const body=supplier==='artelo'?{confirm:el('confirm').value.trim(),arteloDashboardChecked:true}:{confirm:el('confirm').value.trim(),dashboardChecked:true};
+  const body=supplier==='artelo'?{confirm:phrase,arteloDashboardChecked:true}:{confirm:phrase,dashboardChecked:true};
   const d=await api(path(id,supplier+'-submit'),body);
   report('Submitted to '+label+': order '+(d.submission.supplierOrderId||'(no ID returned: check the dashboard)')+' · '+d.submission.state+'.'+
    (supplier==='printshrimp'?' It waits in the PrintShrimp dashboard as Pending until it is paid (checkout there, or Auto-pay from wallet in its Settings).':''));
   el('submit-box').hidden=true;
  }));
-// The confirmation the move needs depends on the order's record: assigned
+// The words the move needs depends on the order's record: assigned
  // (or none) is reassigned; one the supplier received must be cancelled there first.
  let moveRecord;
  const movePhrase=(id,to)=>moveRecord&&['submitted','accepted'].includes(moveRecord.state)
   ?'CANCELLED '+id+' AT '+String(moveRecord.provider).toUpperCase():'REASSIGN '+id+' TO '+String(to).toUpperCase();
  el('move-to').addEventListener('change',run(async id=>{
-  const to=el('move-to').value;if(!to){el('move-confirm').placeholder='';return;}
+  const to=el('move-to').value;if(!to)return;
   const d=await api(path(id,'diagnose'));moveRecord=d.diagnosis?.submission||null;
   if(moveRecord&&['queued','submitting','unknown'].includes(moveRecord.state))
    throw Error('This order is '+moveRecord.state+' with '+moveRecord.provider+'. Check its status with the supplier first.');
   if(moveRecord&&moveRecord.state==='fulfilled_elsewhere')throw Error('This order is recorded as fulfilled by '+moveRecord.provider+'.');
-  el('move-confirm').placeholder='Type '+movePhrase(id,to);
-  report(moveRecord?'This order is '+moveRecord.state+' with '+moveRecord.provider+'.'+(['submitted','accepted'].includes(moveRecord.state)?' Cancel it with '+moveRecord.provider+' first, then type the confirmation.':''):'No supplier holds this order yet; it will be assigned to the one chosen.');
+  report(moveRecord?'This order is '+moveRecord.state+' with '+moveRecord.provider+'.'+(['submitted','accepted'].includes(moveRecord.state)?' Cancel it with '+moveRecord.provider+' first.':''):'No supplier holds this order yet; it will be assigned to the one chosen.');
  }));
  el('move').addEventListener('click',run(async id=>{
   const to=el('move-to').value;if(!to)throw Error('Choose the new supplier.');
-  if(moveRecord===undefined)moveRecord=(await api(path(id,'diagnose'))).diagnosis?.submission||null;
+  // Read again: another order may have been opened since the supplier was chosen.
+  moveRecord=(await api(path(id,'diagnose'))).diagnosis?.submission||null;
   const cancelled=moveRecord&&['submitted','accepted'].includes(moveRecord.state);
-  const body=cancelled?{outcome:'cancelled',confirm:el('move-confirm').value.trim(),moveTo:to}:{outcome:'reassign',provider:to,confirm:el('move-confirm').value.trim()};
+  const toLabel=(MOVE_SUPPLIERS.find(([value])=>value===to)||[])[1]||to;
+  if(!window.confirm(cancelled?'Has '+moveRecord.provider+' confirmed that order '+id+' is cancelled?\n\nOK moves it to '+toLabel+'. If it is not cancelled yet, you could pay twice.'
+   :'Move order '+id+' to '+toLabel+'?\n\nNothing is ordered by this.'))return;
+  const body=cancelled?{outcome:'cancelled',confirm:movePhrase(id,to),moveTo:to}:{outcome:'reassign',provider:to,confirm:movePhrase(id,to)};
   const d=await api(path(id,'submission-resolve'),body);
-  moveRecord=d.submission;el('move-confirm').value='';
+  moveRecord=d.submission;
   report('This order is now assigned to '+d.submission.provider+'.'+(d.trackingLink?.released?' Its Order Tracking link to '+d.trackingLink.supplier+' order '+d.trackingLink.supplierOrderId+' was removed.':d.trackingLink?.reason?' '+d.trackingLink.reason:'')+' Order it there, then link the supplier order in Order Tracking.');
  }));
  // An order under an old Gelato SKU: what each item is now, to be confirmed.

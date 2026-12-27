@@ -109,6 +109,8 @@ test('Printify scans all canvas models and their print providers, not just Jondo
           first_item: { cost: shipping[id], currency: 'USD' } }]
       });
     }
+    // The newer shipping address does not exist here: the older one is used.
+    if (/\/v2\/.*\/shipping\/standard\.json$/.test(href)) return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } });
     throw new Error('Unexpected Printify request ' + href);
   };
   try {
