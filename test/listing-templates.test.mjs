@@ -27,7 +27,7 @@ test('a listing template keeps only valid Product Creator defaults; empty fields
 test('a new listing gets its orientation template\'s description, or the built-in one',()=>{
  const parts={seoDescription:'A calm meadow.',shopSectionName:'Landscapes',shopSectionUrl:'https://etsy.test/s'};
  assert.equal(listingDescription({description_template:'V\n{{SHORT_SEO_DESCRIPTION}}\n{{SHOP_SECTION_NAME}} {{SHOP_SECTION_URL}}'},'B',parts),
-  'V\nA calm meadow.\nLandscapes https://etsy.test/s\n\n'+INCH_SIZE_NOTE);
+  'V\nA calm meadow.\n𝗟𝗮𝗻𝗱𝘀𝗰𝗮𝗽𝗲𝘀 https://etsy.test/s\n\n'+INCH_SIZE_NOTE);
  assert.equal(listingDescription({},'Built-in {{SHORT_SEO_DESCRIPTION}}',parts),'Built-in A calm meadow.\n\n'+INCH_SIZE_NOTE);
  const server=read('src/server.mjs');
  assert.match(server,/orientations\?\.\[listingLayoutForManifest\(manifest\)\]/);
