@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { getShopListings, updateListing } from './etsy.mjs';
+import { getShopListings, getShopSections, updateListing } from './etsy.mjs';
+import { sectionUrl } from './ai-seo.mjs';
 import { repairShopText } from './listing-templates.mjs';
 
 export const OLD_THICKNESS = '(Thickness: 2 cm)';
@@ -135,24 +136,31 @@ export async function applyDescriptionUpdates(session, selections, options = {})
 
 // One click: this shop's name and links in every active and draft listing.
 const shopListings = async session => [...await activeListings(session), ...await activeListings(session, 'draft')];
-function shopTextChange(listing) {
-  const id = Number(listing?.listing_id), change = repairShopText(listing?.description);
+// Each listing's own shop section: its name and link belong under "MORE ART FROM …".
+async function sectionOf(session) {
+  const sections = (await getShopSections(credentials(session)))?.results || [], known = sections.map(item => String(item.shop_section_id));
+  return listing => { const found = sections.find(item => String(item.shop_section_id) === String(listing?.shop_section_id || ''));
+    return found ? { title: found.title, url: sectionUrl(session.shop.shop_name, found.shop_section_id), known } : null; };
+}
+function shopTextChange(listing, section = null) {
+  const id = Number(listing?.listing_id), change = repairShopText(listing?.description, section);
   if (!change || !Number.isSafeInteger(id) || id <= 0 || !change.after.trim() || change.after.length > 13000) return null;
   // The first changed line and the lines around it.
   const old = change.before.split('\n'), next = change.after.split('\n'), at = Math.max(0, old.findIndex((line, i) => line !== next[i]));
-  return { listingId: id, title: String(listing.title || 'Untitled'), context: old.slice(at, at + 3).join('\n'), previewContext: next.slice(at, at + 3).join('\n'),
+  return { listingId: id, title: String(listing.title || 'Untitled'), context: old.slice(Math.max(0, at - 1), at + 3).join('\n'), previewContext: next.slice(Math.max(0, at - 1), at + 3).join('\n'),
     hash: fingerprint(change.before + '\u0000' + change.after), occurrenceCount: old.filter((line, i) => line !== next[i]).length,
     currentLength: change.before.length, updatedLength: change.after.length, after: change.after };
 }
 export async function previewShopText(session) {
-  const listings = await shopListings(session);
-  return { scanned: listings.length, matches: listings.map(shopTextChange).filter(Boolean).map(({ after, ...row }) => row), skipped: [] };
+  const [listings, section] = await Promise.all([shopListings(session), sectionOf(session)]);
+  return { scanned: listings.length, noSection: listings.filter(listing => !section(listing)).length, matches: listings.map(listing => shopTextChange(listing, section(listing))).filter(Boolean).map(({ after, ...row }) => row), skipped: [] };
 }
 export async function applyShopText(session, selections) {
   if (!Array.isArray(selections) || !selections.length || selections.length > 100) throw new Error('Select between 1 and 100 listings.');
-  const current = new Map((await shopListings(session)).map(item => [Number(item.listing_id), item])), results = [];
+  const [listings, section] = await Promise.all([shopListings(session), sectionOf(session)]);
+  const current = new Map(listings.map(item => [Number(item.listing_id), item])), results = [];
   for (const row of selections) {
-    const id = Number(row?.listingId), change = shopTextChange(current.get(id));
+    const id = Number(row?.listingId), change = shopTextChange(current.get(id), section(current.get(id)));
     if (!change || change.hash !== String(row?.hash || '')) { results.push({ listingId: id, ok: false, error: 'The listing changed after the preview. Scan again.' }); continue; }
     try { await updateListing({ ...credentials(session), listingId: id, listing: { description: change.after } }); results.push({ listingId: id, ok: true, title: change.title }); }
     catch (error) { results.push({ listingId: id, ok: false, error: String(error.message || error).slice(0, 300) }); }

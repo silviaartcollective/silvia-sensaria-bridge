@@ -1471,6 +1471,11 @@ async function refreshListingDetails({listingId,artworkId,seo,template:withTempl
   if(!artworkId)return write({title:seo.title,tags:seo.tags});
   const [listing,inventory,properties,manifest]=await Promise.all([getListing({listingId,...args}),getListingInventory({listingId,...args}),
     getListingProperties({shopId,listingId,...args}),loadArtworkManifest(artworkId)]);
+  // A listing keeps its section, and its description names it.
+  if(!(seo.sectionName&&seo.sectionUrl)){
+    const context=await seoShopContext(session).catch(()=>null),kept=context?.sections.find(item=>String(item.shop_section_id)===String(Number(seo.sectionId)||listing.shop_section_id||''));
+    if(kept)seo={...seo,sectionName:kept.title,sectionUrl:sectionUrl(context.shopName,kept.shop_section_id)};
+  }
   const description=listingDescription((await loadListingTemplates().catch(()=>null))?.orientations?.[listingLayoutForManifest(manifest)]||null,
     listingDefaults.descriptionTemplate,{seoDescription:seo.description,shopSectionName:seo.sectionName||'',shopSectionUrl:seo.sectionUrl||''});
   const text={title:seo.title,description,tags:seo.tags,shop_section_id:Number(seo.sectionId)||listing.shop_section_id||undefined};
@@ -3632,8 +3637,13 @@ async function createEtsyDraft(body) {
         return draftReply(400,{ok:false,error:'Select a valid Etsy Style before creating this draft.'});
       }
       const seoDescription = String(body.seo_description || '').trim();
-      const shopSectionName = String(body.seo_section_name || '').trim();
-      const shopSectionUrl = String(body.seo_section_url || '').trim();
+      let shopSectionName = String(body.seo_section_name || '').trim();
+      let shopSectionUrl = String(body.seo_section_url || '').trim();
+      // No section in the SEO text: the one chosen in the form goes in the description.
+      if (Number(body.shop_section_id) && !(shopSectionName && shopSectionUrl)) {
+        const context = await seoShopContext(session).catch(() => null), chosen = context?.sections.find(item => Number(item.shop_section_id) === Number(body.shop_section_id));
+        if (chosen) { shopSectionName = chosen.title; shopSectionUrl = sectionUrl(context.shopName, chosen.shop_section_id); }
+      }
       const descriptionParts = { seoDescription, shopSectionName, shopSectionUrl };
       body.description = listingDescription(null, listingDefaults.descriptionTemplate, descriptionParts);
       body.taxonomy_id = listingDefaults.taxonomyId;

@@ -118,7 +118,8 @@
       matches = payload.matches || []; shopMode = true; scannedTerms = {};
       $('count').textContent = matches.length + ' to fix in ' + payload.scanned + ' listings';
       if (matches.length) { draw(matches); $('results').classList.remove('hidden'); $('results').scrollIntoView({ behavior: 'smooth' }); }
-      showStatus(matches.length ? 'Found ' + matches.length + ' listing(s) to fix. Check a few below, then press Apply.' : 'All ' + payload.scanned + ' listings already have the right shop name and links.');
+      showStatus((matches.length ? 'Found ' + matches.length + ' listing(s) to fix. Check a few below, then press Apply.' : 'All ' + payload.scanned + ' listings already have the right shop name and links.') +
+        (payload.noSection ? ' ' + payload.noSection + ' listing(s) are in no shop section on Etsy, so no section link can be added to them.' : ''));
     } catch (error) { showStatus(error.message || String(error), true); }
     finally { scanning = false; $('shop-text').disabled = $('preview').disabled = false; refreshApplyButton(); }
   });
