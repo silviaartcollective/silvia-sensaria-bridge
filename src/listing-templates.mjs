@@ -103,11 +103,28 @@ export function plainSectionLink(link){
   const id=/^https:\/\/(?:www\.)?etsy\.com\//i.test(text)&&/[?&](?:amp;)?section_id=(\d+)/.exec(text)?.[1];
   return id?text.split(/[?#]/)[0]+'?section_id='+id:text;
 }
+// The section's name and link under the "MORE ART FROM …" heading: put in when
+// they are missing, and replaced when the link is to a section that is not this
+// shop's (known: the shop's section IDs) or not the given one (known left out).
+const SECTION_HEADING=/^\W*(?:MORE ART|EXPLORE MORE)(?: ART)? FROM .{1,40} ART COLLECTIVE\W*$/i;
+const idOfSection=line=>/etsy\.com\/shop\/\S*section_id=(\d+)/i.exec(line)?.[1]||'';
+export function withSectionLink(text,{title='',url='',known=null}={}){
+  const wanted=idOfSection(url);if(!title||!wanted)return text;
+  const lines=text.split('\n'),at=lines.findIndex(line=>SECTION_HEADING.test(line.normalize('NFKC').trim()));
+  if(at<0)return text;
+  let end=at+1;while(end<lines.length&&lines[end].trim())end++;
+  const block=lines.slice(at+1,end),id=block.map(idOfSection).find(Boolean);
+  if(id&&(known?known.includes(id):id===wanted))return text;
+  // Anything but a short name and a link is someone's own text: left alone.
+  if(block.length>2||block.some(line=>!/^https:\/\//i.test(line.trim())&&(line.trim().length>60||/:\s*$/.test(line))))return text;
+  while(end<lines.length&&!lines[end].trim())end++;
+  return [...lines.slice(0,at+1),unescapeEtsy(title),plainSectionLink(url),...(end<lines.length?['',...lines.slice(end)]:[])].join('\n');
+}
 // Etsy's API returns descriptions with & and quotes escaped.
 const unescapeEtsy=text=>text.replace(/&(amp|quot|lt|gt|#0?39|apos);/g,(all,name)=>({amp:'&',quot:'"',lt:'<',gt:'>'})[name]||"'");
 // An existing description with this shop's name, in full, and links that work;
 // null when there is nothing to correct. Nothing else changes.
-export function repairShopText(description){
+export function repairShopText(description,section=null){
   const before=unescapeEtsy(String(description??''));
   const shopLink=name=>'https://www.etsy.com/shop/'+name[0]+name.slice(1).toLowerCase()+'ArtCollective';
   let text=before.replaceAll('§ion_id=','&section_id=');
@@ -117,12 +134,15 @@ export function repairShopText(description){
   text=text.replace(/https:\/\/(?:www\.)?etsy\.com\/shop\/[^\s"<>]*section_id=\d+/gi,link=>plainSectionLink(link));
   // A plain link to the other shop. One to its section is left for a person: the section differs.
   text=text.replace(new RegExp(shopLink(OTHER_SHOP)+'(?=\\s|$)','gi'),shopLink(OWN_SHOP));
+  const title=name=>name[0]+name.slice(1).toLowerCase()+' Art Collective';
+  text=text.replaceAll(title(OTHER_SHOP),title(OWN_SHOP));
+  if(section)text=withSectionLink(text,section);
   return text===before?null:{before,after:text};
 }
 // The description for a new listing: the orientation's template, else the built-in one.
 export function listingDescription(template,builtIn,{seoDescription='',shopSectionName='',shopSectionUrl=''}={}){
-  return withInchSizeNote(withOwnShopName(String(template?.description_template||builtIn)))
+  return withSectionLink(withInchSizeNote(withOwnShopName(String(template?.description_template||builtIn)))
     .replace(DESCRIPTION_PLACEHOLDER,seoDescription)
     .replace('{{SHOP_SECTION_NAME}}',shopSectionName)
-    .replace('{{SHOP_SECTION_URL}}',()=>plainSectionLink(shopSectionUrl));
+    .replace('{{SHOP_SECTION_URL}}',()=>plainSectionLink(shopSectionUrl)),{title:shopSectionName,url:shopSectionUrl});
 }
