@@ -107,6 +107,8 @@ export function plainSectionLink(link){
 // they are missing, and replaced when the link is to a section that is not this
 // shop's (known: the shop's section IDs) or not the given one (known left out).
 const SECTION_HEADING=/^\W*(?:MORE ART|EXPLORE MORE)(?: ART)? FROM .{1,40} ART COLLECTIVE\W*$/i;
+// A section's name in the bold letters of "𝗩𝗶𝗲𝘄 𝘁𝗵𝗲 𝗳𝘂𝗹𝗹 𝘀𝗵𝗼𝗽".
+export const boldTitle=text=>String(text||'').replace(/[A-Za-z0-9]/g,c=>String.fromCodePoint(c.charCodeAt(0)+(c>='a'?0x1D5EE-97:c>='A'?0x1D5D4-65:0x1D7EC-48)));
 const idOfSection=line=>/etsy\.com\/shop\/\S*section_id=(\d+)/i.exec(line)?.[1]||'';
 export function withSectionLink(text,{title='',url='',known=null}={}){
   const wanted=idOfSection(url);if(!title||!wanted)return text;
@@ -114,11 +116,16 @@ export function withSectionLink(text,{title='',url='',known=null}={}){
   if(at<0)return text;
   let end=at+1;while(end<lines.length&&lines[end].trim())end++;
   const block=lines.slice(at+1,end),id=block.map(idOfSection).find(Boolean);
-  if(id&&(known?known.includes(id):id===wanted))return text;
+  if(id&&(known?known.includes(id):id===wanted)){
+    // The right link: only its name still in plain letters is changed.
+    const plain=block.length===2&&idOfSection(block[1])&&!/^https:/i.test(block[0].trim())&&block[0].trim().length<=60;
+    if(plain)lines[at+1]=boldTitle(block[0]);
+    return lines.join('\n');
+  }
   // Anything but a short name and a link is someone's own text: left alone.
   if(block.length>2||block.some(line=>!/^https:\/\//i.test(line.trim())&&(line.trim().length>60||/:\s*$/.test(line))))return text;
   while(end<lines.length&&!lines[end].trim())end++;
-  return [...lines.slice(0,at+1),unescapeEtsy(title),plainSectionLink(url),...(end<lines.length?['',...lines.slice(end)]:[])].join('\n');
+  return [...lines.slice(0,at+1),boldTitle(unescapeEtsy(title)),plainSectionLink(url),...(end<lines.length?['',...lines.slice(end)]:[])].join('\n');
 }
 // Etsy's API returns descriptions with & and quotes escaped.
 const unescapeEtsy=text=>text.replace(/&(amp|quot|lt|gt|#0?39|apos);/g,(all,name)=>({amp:'&',quot:'"',lt:'<',gt:'>'})[name]||"'");
@@ -143,6 +150,6 @@ export function repairShopText(description,section=null){
 export function listingDescription(template,builtIn,{seoDescription='',shopSectionName='',shopSectionUrl=''}={}){
   return withSectionLink(withInchSizeNote(withOwnShopName(String(template?.description_template||builtIn)))
     .replace(DESCRIPTION_PLACEHOLDER,seoDescription)
-    .replace('{{SHOP_SECTION_NAME}}',shopSectionName)
+    .replace('{{SHOP_SECTION_NAME}}',()=>boldTitle(shopSectionName))
     .replace('{{SHOP_SECTION_URL}}',()=>plainSectionLink(shopSectionUrl)),{title:shopSectionName,url:shopSectionUrl});
 }

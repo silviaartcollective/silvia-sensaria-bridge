@@ -28,7 +28,7 @@ textarea{width:100%;min-height:135px;padding:12px;border:1px solid var(--line);b
 <main><h1>Description Updater</h1>
 <p>Find and replace any text in your existing Etsy listing descriptions. Preview every matching listing and approve exactly which ones to update.</p>
 <section class="card"><h2>Fix the shop name and section link in all listings</h2>
-<p class="muted">Finds active and draft listings that name the wrong shop, miss the last letter of COLLECTIVE, or have a shop section link that is missing, wrong or can break. A missing one is filled in from the section the listing is in on Etsy. They will say SILVIA ART COLLECTIVE. Nothing else changes.</p>
+<p class="muted">Finds active and draft listings that name the wrong shop, miss the last letter of COLLECTIVE, or have a shop section link that is missing, wrong or can break. A missing one is filled in from the section the listing is in on Etsy. The section name is put in bold letters. They will say SILVIA ART COLLECTIVE. Nothing else changes.</p>
 <div class="toolbar"><button id="shop-text" class="primary" type="button">Find listings to fix</button></div></section>
 <section class="card"><h2>Find &amp; replace text</h2>
 <div class="toolbar"><button id="preset" type="button">Use canvas thickness correction</button><button id="clear" type="button">Clear both fields</button></div>
