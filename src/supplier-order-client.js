@@ -283,7 +283,7 @@ function mount(root,{receipt,report:pageReport}){
   }
   box.hidden=false;
  };
- const reset=()=>{void showOldSku(receipt());el('status').textContent='';moveRecord=undefined;if(el('move-to'))el('move-to').value='';if(el('move-confirm')){el('move-confirm').value='';el('move-confirm').placeholder='';}el('out').hidden=true;el('out').textContent='';el('submit-box').hidden=true;el('dashboard').checked=false;el('confirm').value='';};
+ const reset=()=>{void showOldSku(receipt());el('status').textContent='';moveRecord=undefined;if(el('move-to'))el('move-to').value='';el('out').hidden=true;el('out').textContent='';el('submit-box').hidden=true;el('dashboard').checked=false;};
  const showArtelo=on=>{for(const b of root.querySelectorAll('[data-artelo]'))b.hidden=!on;if(!on)el('submit-box').hidden=true;};
  // Only the approved supplier's buttons (Diagnose always).
  const showSupplier=name=>{showArtelo(name==='artelo');el('ps-preview').hidden=name!=='printshrimp';el('ps-verify').hidden=name!=='printshrimp';

@@ -29,7 +29,8 @@ function fakeSandbox({ search = '', responses = {} } = {}) {
   const byName = name => { if (!elements.has(name)) elements.set(name, fakeElement(name)); return elements.get(name); };
   const panelRoot = byName('supplier-order-panel');
   const panelEl = name => byName('so:' + name);
-  panelRoot.querySelector = selector => panelEl(selector.match(/data-so="([^"]+)"/)[1]);
+  // Like a browser: null for anything the panel's own HTML does not contain.
+  panelRoot.querySelector = selector => panelRoot.innerHTML.includes(selector.slice(1, -1)) ? panelEl(selector.match(/data-so="([^"]+)"/)[1]) : null;
   panelRoot.querySelectorAll = selector => selector === '[data-artelo]' ? [panelEl('preview'), panelEl('verify')]
     : ['diagnose', 'preview', 'verify', 'submit'].map(panelEl);
   const sandbox = {
@@ -213,4 +214,11 @@ test('moving an order to Printify shows its price and orders it with one more OK
   page.sandbox.window.confirm = () => false;
   const before = page.requests.length; page.panelEl('pf-order').click(); for (let i = 0; i < 4; i++) await tick();
   assert.equal(page.requests.length, before + 1); assert.equal(messages.at(-1), 'Nothing was ordered.');
+});
+
+test('the supplier panel only uses elements it draws', () => {
+  const drawn = new Set([...clientSource.matchAll(/data-so="([\w-]+)"/g)].map(m => m[1]));
+  const used = [...clientSource.matchAll(/\bel\('([\w-]+)'\)/g)].map(m => m[1]);
+  assert.ok(used.length > 20);
+  assert.deepEqual([...new Set(used)].filter(name => !drawn.has(name)), []);
 });
