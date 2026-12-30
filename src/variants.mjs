@@ -1,3 +1,4 @@
+import {catalogSize,sizeLabelForLayout} from './landscape-labels.mjs';
 const SIZE_PROPERTY_ID = 513;
 const STYLE_PROPERTY_ID = 514;
 
@@ -216,7 +217,7 @@ export function normalizeSize(value) {
   ];
   for (const pattern of imperialPatterns) {
     const match = pattern.exec(text);
-    if (match) return `${Number(match[1])}x${Number(match[2])}`;
+    if (match) return catalogSize(match[1],match[2]);
   }
 
   const pairs = [];
@@ -224,7 +225,7 @@ export function normalizeSize(value) {
   let match;
   while ((match = pairPattern.exec(text))) {
     pairs.push({
-      size: `${Number(match[1])}x${Number(match[2])}`,
+      size: catalogSize(match[1],match[2]),
       unit: String(match[3] || '').toLowerCase()
     });
   }
@@ -351,7 +352,7 @@ export function buildOwnSilviaInventory({
             property_name: 'Size',
             scale_id: null,
             value_ids: [],
-            values: [SILVIA_SIZE_LABELS[size] || size]
+            values: [sizeLabelForLayout(SILVIA_SIZE_LABELS[size] || size, requestedOrientation)]
           },
           {
             property_id: STYLE_PROPERTY_ID,

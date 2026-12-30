@@ -21,7 +21,7 @@ button.primary{background:#313c32;color:#fff;border-color:#313c32}button:disable
 @media(max-width:800px){.shell{grid-template-columns:1fr}aside{display:none}main{padding:20px 15px}.grid{grid-template-columns:1fr}}
 </style></head><body><div class="shell"><aside><div class="brand">${shopName} Fulfillment</div><nav><a class="nav" href="/">Dashboard</a><a class="nav active" href="/custom-listing">Custom Order Listing</a></nav></aside><main>
 <h1>Custom Order Listing</h1>
-<p class="sub">Make an Etsy draft for one buyer's custom request: one of your listings, at the size, product, frame and price you agreed. It copies the listing's details and photos. Publish it, or make it private/reserved for the buyer, in Etsy. When they buy it, the order shows under Custom Orders.</p>
+<p class="sub">Make an Etsy draft for one buyer's custom request: one of your listings, at the size, product, frame and price you agreed. It copies the listing's details and photos. Review the draft in Etsy. It is not reserved for a specific buyer. When they buy it, the order shows under Custom Orders.</p>
 <div class="panel"><h2>1. The artwork</h2>
 <div class="row"><label>Etsy listing <span class="hint">its link or listing ID: the artwork the buyer wants</span><input id="source" placeholder="https://www.etsy.com/listing/…"></label><button type="button" id="load">Load listing</button></div>
 <div id="source-box" class="source hidden" style="margin-top:14px"><img id="source-photo" alt=""><div><b id="source-title"></b><div class="hint" id="source-meta"></div></div></div>
@@ -38,6 +38,20 @@ button.primary{background:#313c32;color:#fff;border-color:#313c32}button:disable
 <div class="row" style="margin-top:14px"><button type="button" id="suggest">Suggest price</button><span class="hint" id="suggest-note"></span></div>
 <div id="gold-note" class="notice warn hidden">Gold frames are made by Lumaprints or Prodigi, not Sensaria: when the order comes in, send it to one of them.</div>
 </div>
+<div class="panel">
+<label style="display:flex;gap:10px;align-items:center"><input id="eu" type="checkbox" style="width:auto"> EU custom order</label>
+<div id="eu-panel" class="hidden">
+<p class="hint">For a single draft only. Choose the buyer's destination and check suppliers for the exact size above. This does not change the original listing or guarantee checkout in France.</p>
+<div class="row"><label>Deliver to<select id="eu-country"></select></label><button type="button" id="eu-check">Check EU options</button></div>
+<div class="hint" role="status" id="eu-status" style="margin-top:12px"></div>
+<div id="eu-choices" class="hidden">
+<div class="grid" style="margin-top:14px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
+<label>Supplier · quoted cost in USD<select id="eu-provider"></select></label>
+<label>Etsy shipping profile<select id="eu-profile"></select></label>
+</div>
+<p id="eu-origin" class="hint"></p>
+<label style="display:flex;gap:10px;align-items:start"><input id="eu-verified" type="checkbox" style="width:auto;flex:none">I have confirmed with this supplier that this product will ship from the selected profile's actual location to this destination.</label>
+</div></div></div>
 <div class="panel"><h2>3. Check and create</h2>
 <div class="row"><button type="button" id="preview">Preview the draft</button><button type="button" class="primary" id="create" disabled>Create Etsy draft</button></div>
 <div id="plan" class="hidden"><dl class="plan"><dt>Title</dt><dd id="plan-title"></dd><dt>SKU</dt><dd id="plan-sku"></dd><dt>Product</dt><dd id="plan-summary"></dd><dt>Photos copied</dt><dd id="plan-photos"></dd><dt>Description begins</dt><dd id="plan-desc" style="white-space:pre-wrap"></dd></dl></div>

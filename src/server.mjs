@@ -10,6 +10,8 @@ import { supplierArtworkCopy } from './supplier-artwork-copy.mjs';
 import { planAddSize, addSizeToInventory } from './listing-add-size.mjs';
 import { checkRedoInput, createRedoRunner } from './listing-redo.mjs';
 import { listingIdFrom, checkCustomRequest, planCustomListing } from './custom-listing.mjs';
+import {EU,euChecks} from './eu-custom.mjs';
+const euDrafts=euChecks();
 import { renderCustomListingPage } from './custom-listing-page.mjs';
 import { previewPrintifyOrder, submitPrintifyOrder, verifyPrintifySubmission, autoSubmitPrintifyOrder, syncPrintifyAutoActivation, printifySubmissionSettings } from './printify-order-submission.mjs';
 import { previewLumaprintsOrder, submitLumaprintsOrderForReceipt, verifyLumaprintsSubmission } from './lumaprints-order-submission.mjs';
@@ -19,6 +21,7 @@ import { previewPrintShrimpOrder, submitPrintShrimpOrder, verifyPrintShrimpSubmi
 import { renderPrivacyPage, renderTermsPage } from './legal-pages.mjs';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import {planLandscapeLabels,sameLabelInventory} from './landscape-labels.mjs';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -5187,7 +5190,11 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.method === 'GET' && customOrderRoute && !customOrderRoute[2]) {
     if (!requireAdminApi(req, res)) return;
-    try { return sendJson(res, 200, { ok: true, ...(await readOrder(customOrderRoute[1])) }); }
+    try {
+      const order=await readOrder(customOrderRoute[1]);
+      const saved=order.summary.items.length===1&&order.summary.items[0].listingId?await optionalJson('custom-listings/'+order.summary.items[0].listingId+'.json'):null;
+      return sendJson(res,200,{ok:true,...order,euDispatch:saved?.request?.eu||null});
+    }
     catch (error) { return sendJson(res, 404, { ok: false, error: String(error.message || error) }); }
   }
 
@@ -6283,10 +6290,11 @@ const server = http.createServer(async (req, res) => {
     const origin=String(req.headers.origin||''),host=String(req.headers.host||'');
     if(!host||(origin&&origin!==String(req.headers['x-forwarded-proto']||'https')+'://'+host)||req.headers['sec-fetch-site']==='cross-site')
       return sendJson(res,403,{ok:false,error:'Cross-site request blocked.'});
+    let createdCustomDraft;
     try{
       const input=await readJsonBody(req);
       const sourceId=listingIdFrom(input.source);
-      const session=await getEtsySession({forceRefresh:input.preview!==true});
+      const session=await getEtsySession({forceRefresh:input.preview!==true&&!input.checkEU&&!input.load});
       const shopId=session.shop.shop_id,args={keystring:session.keystring,sharedSecret:session.sharedSecret,accessToken:session.accessToken};
       const source=await getListing({listingId:sourceId,...args});
       if(Number(source?.shop_id)!==Number(shopId))return sendJson(res,403,{ok:false,error:'That listing is not in the connected Etsy shop.'});
@@ -6298,16 +6306,41 @@ const server = http.createServer(async (req, res) => {
       const sourceInfo={listingId:sourceId,title:String(source.title||''),artworkId:artworkId||'',photos:images.length,
         photo:images[0]?.url_570xN||images[0]?.url_fullxfull||''};
       if(input.load===true)return sendJson(res,200,{ok:true,source:sourceInfo});
+      if(input.checkEU===true){
+        const request=checkCustomRequest({...input,price:1});
+        const destination=input.eu?.destination;
+        if(!EU.includes(destination))throw Error('Choose an EU destination.');
+        const [profiles,result]=await Promise.all([
+          getShopShippingProfiles({shopId,...args}),
+          lookupCustomSize({countryCode:destination,productCode:request.productCode,
+            width:request.width,height:request.height,frame:request.frame,shippingMode:'included'})
+        ]);
+        return sendJson(res,200,{ok:true,check:euDrafts.open(shopId,sourceId,request,destination,profiles,result)});
+      }
       const request=checkCustomRequest(input);
-      const plan=planCustomListing({source,artworkId,request,readinessStateId:readiness});
+      if(input.eu!=null){
+        const profiles=await getShopShippingProfiles({shopId,...args});
+        request.eu=euDrafts.verify(shopId,sourceId,request,input.eu,profiles);
+      }
+      // Unconverted Gelato listings use an explicit source reference, never a fabricated shop artwork ID.
+      const reference=artworkId||(request.eu?'EU'+sourceId:'');
+      const plan=planCustomListing({source:{...source,shipping_profile_id:request.eu?.profileId||source.shipping_profile_id},
+        artworkId:reference,request,readinessStateId:readiness});
+      if(request.eu&&!images.length)plan.problems.push('The source has no photos to copy.');
+      const snapshot={request,listing:plan.listing,sku:plan.sku,images:images.map(image=>image.listing_image_id)};
+      if(input.preview===true&&request.eu)plan.summary.eu={...request.eu,manualArtwork:!artworkId,
+        digest:euDrafts.preview(input.eu.token,snapshot)};
       if(input.preview===true)return sendJson(res,200,{ok:true,source:sourceInfo,plan:{title:plan.title,sku:plan.sku,tags:plan.tags,
         descriptionStart:plan.description.slice(0,400),summary:plan.summary,problems:plan.problems,photos:images.length}});
       if(input.confirm!=='CREATE CUSTOM LISTING')return sendJson(res,400,{ok:false,error:'Explicit confirmation is required to create the draft.'});
       if(plan.problems.length)return sendJson(res,400,{ok:false,error:plan.problems.join(' ')});
       if(!String(session.scope||'').split(/\s+/).includes('listings_w'))return sendJson(res,403,{ok:false,error:'Etsy listings_w permission is required.'});
       // The draft, its one variation (the SKU and price), the source's attributes and photos.
+      if(request.eu)euDrafts.consume(input.eu.token,input.euPreview,snapshot);
       const draft=await createDraftListing({shopId,listing:plan.listing,...args});
       const listingId=Number(draft.listing_id),warnings=[];
+      createdCustomDraft=listingId;
+      if(request.eu)await putJsonObject('custom-listings/'+listingId+'.json',{listingId,sourceListingId:sourceId,artworkId,request,sku:plan.sku,title:plan.title,createdAt:new Date().toISOString(),photos:0});
       await withEtsyListingRetry(()=>updateListingInventory({listingId,inventory:plan.inventory,...args}));
       const variationIds=new Set((sourceInventory.products||[]).flatMap(p=>(p.property_values||[]).map(v=>Number(v.property_id))));
       const properties=(await getListingProperties({shopId,listingId:sourceId,...args}).catch(()=>({results:[]})))?.results||[];
@@ -6333,7 +6366,10 @@ const server = http.createServer(async (req, res) => {
         title:plan.title,createdAt:new Date().toISOString(),photos:copied});
       return sendJson(res,200,{ok:true,listingId,sku:plan.sku,photos:copied,warnings,
         editUrl:'https://www.etsy.com/your/shops/me/listing-editor/edit/'+listingId});
-    }catch(error){return sendJson(res,400,{ok:false,error:String(error?.message||error)});}
+    }catch(error){
+      const prefix=createdCustomDraft?'Etsy draft #'+createdCustomDraft+' was created but setup is incomplete. Review it in Etsy before retrying. ':'';
+      return sendJson(res,400,{ok:false,error:prefix+String(error?.message||error)});
+    }
   }
   // Redo listing: the Product Creator's page for a listing already on Etsy.
   if(req.method==='GET' && url.pathname==='/listings/redo'){
@@ -6472,7 +6508,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res,200,{ok:true,...page,count:page.listings.length});
     }catch(error){return sendJson(res,502,{ok:false,error:String(error.message||error)});}
   }
-  const masterRoute=url.pathname.match(/^\/api\/master-listings\/([1-9]\d{0,19})(?:\/(details|inventory|options|add-size|redo|redo-mockups|redo-apply))?$/);
+  const masterRoute=url.pathname.match(/^\/api\/master-listings\/([1-9]\d{0,19})(?:\/(details|inventory|options|add-size|landscape-labels|redo|redo-mockups|redo-apply))?$/);
   if(masterRoute&&(req.method==='GET'||req.method==='POST')){
     if(!requireAdminApi(req,res))return;
     const id=Number(masterRoute[1]),action=masterRoute[2]||'';
@@ -6486,7 +6522,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res,415,{ok:false,error:'JSON is required.'});
     }
     try{
-      const session=await getEtsySession({forceRefresh:req.method==='POST'});
+      const session=await getEtsySession({forceRefresh:req.method==='POST'&&action!=='landscape-labels'});
       const scopes=new Set(String(session.scope||'').split(/\s+/));
       if(!scopes.has('listings_r')||(req.method==='POST'&&!scopes.has('listings_w')))
         return sendJson(res,403,{ok:false,error:'Etsy listings_r and listings_w permissions are required for editing.'});
@@ -6590,6 +6626,28 @@ const server = http.createServer(async (req, res) => {
           const {run}=redoRunner().start(id,{artworkId:art.artworkId,orientation:art.layout,plan});
           return sendJson(res,202,{ok:true,run});
         }
+        if(action==='landscape-labels'){
+          if(!['active','draft'].includes(fresh.state)||fresh.type==='download'||fresh.is_private)
+            throw Error('Only regular active or draft physical listings are supported.');
+          const existing=await getListingInventory({listingId:id,...credentials});
+          const link=await resolveListingArtwork({listingId:id,listing:{...fresh,skus:existing.products.map(p=>p.sku).filter(Boolean)},map:await loadListingConverterMap()});
+          if(!link?.manifest?.master?.key || listingLayoutForManifest(link.manifest)!=='landscape') {
+            if(input.preview===true)return sendJson(res,200,{ok:true,skipped:true,reason:link?'Other layout':'Unverified artwork'});
+            throw Error('The linked horizontal artwork could not be verified.');
+          }
+          const options={artworkId:link.artworkId,layout:listingLayoutForManifest(link.manifest),listingId:id};
+          const plan=planLandscapeLabels({...options,inventory:existing});
+          if(input.preview===true)return sendJson(res,200,{ok:true,changes:plan.changes,fingerprint:plan.fingerprint});
+          if(input.confirm!=='UPDATE HORIZONTAL LABELS'||!input.fingerprint||input.fingerprint!==plan.fingerprint)
+            return sendJson(res,409,{ok:false,error:'Preview again before updating. The listing may have changed.'});
+          if(!plan.changes.length)return sendJson(res,200,{ok:true,changed:false});
+          await putJsonObject('size-label-backups/'+id+'/'+plan.fingerprint+'.json',existing);
+          await updateListingInventory({listingId:id,inventory:plan.inventory,...credentials});
+          const actual=await getListingInventory({listingId:id,...credentials});
+          if(planLandscapeLabels({...options,inventory:actual}).changes.length||!sameLabelInventory(plan.inventory,actual))
+            throw Error('Etsy returned unexpected variations after saving. Check this listing in Etsy before retrying.');
+          return sendJson(res,200,{ok:true,changed:true});
+        }
         if(action==='details'){
           if(input.confirm!=='SAVE SILVIA LISTING')
             return sendJson(res,400,{ok:false,error:'Explicit save confirmation is required.'});
@@ -6613,6 +6671,8 @@ const server = http.createServer(async (req, res) => {
         if(action==='add-size'){
           const shop={labels:ADD_SIZE_LABELS,sku:addSizeSku,price:addSizePrice,productKey:addSizeKey,normalizeSize:addSizeNormalize,ladder:ADD_SIZE_LADDER};
           const existing=await getListingInventory({listingId:id,...credentials});
+          const link=await resolveListingArtwork({listingId:id,listing:fresh,map:await loadListingConverterMap()});
+          shop.layout=listingLayoutForManifest(link?.manifest);
           if(input.preview===true)return sendJson(res,200,{ok:true,plan:planAddSize(shop,existing,input.size)});
           if(input.confirm!=='ADD SILVIA SIZE')
             return sendJson(res,400,{ok:false,error:'Explicit confirmation is required to add a size.'});

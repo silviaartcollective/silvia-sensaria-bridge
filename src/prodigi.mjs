@@ -844,6 +844,7 @@ export async function validateProdigiOrderQuote({
     shippingCost,
     totalBeforeTax: itemCost != null && shippingCost != null ? itemCost + shippingCost : null,
     resolvedItems,
+    fulfillmentLocations:[...new Set((selected?.shipments||[]).map(x=>x?.fulfillmentLocation?.countryCode).filter(Boolean))],
     availableMethods: quotes.map(quote => ({
       shippingMethod: quote?.shipmentMethod || '',
       productionCost: numberFromCost(quote?.costSummary?.items),

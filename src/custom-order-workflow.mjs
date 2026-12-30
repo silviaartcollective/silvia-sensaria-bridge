@@ -1,4 +1,5 @@
-import { readOrder, saveReview, paidReceipt } from './custom-order-store.mjs';
+import {checkEuPlan} from './eu-custom.mjs';
+import { readOrder, saveReview, paidReceipt, optionalJson } from './custom-order-store.mjs';
 import { lookupCustomSize } from './custom-size-lookup.mjs';
 import { profitScenarioPolicy } from './retail-margin.mjs';
 import { loadArtworkManifest } from './artwork-storage.mjs';
@@ -65,6 +66,10 @@ async function verifiedArtwork(id) {
   }
   return { artworkId, title: words(manifest.title), orientation: words(manifest.orientation), masterKey: manifest.master.key };
 }
+async function verifyDispatch(order,plan){
+  const listingId=order.summary.items[0]?.listingId;
+  if(listingId)checkEuPlan(await optionalJson('custom-listings/'+listingId+'.json'),plan);
+}
 export async function savePlan(id, input) {
   const order = await readOrder(id);
   if (order.review?.classification !== 'custom') throw new Error('Mark this Etsy order as Custom first.');
@@ -104,6 +109,7 @@ export async function savePlan(id, input) {
     },
     updatedAt: new Date().toISOString()
   };
+  await verifyDispatch(order,review.plan);
   await saveReview(id, review);
   return review;
 }
@@ -128,6 +134,7 @@ export function validateApproval(order, input) {
 export async function approve(id, input) {
   const order = await readOrder(id);
   validateApproval(order, input);
+  await verifyDispatch(order,order.review.plan);
   const artwork = await verifiedArtwork(order.review.plan.artworkId);
   if (artwork.masterKey !== order.review.plan.artworkMasterKey) {
     throw new Error('The linked artwork master changed since the plan was saved. Recreate the plan.');
