@@ -127,7 +127,8 @@ async function openOrder(id) {
   const { summary, staged, review } = data, receipt = staged.receipt || {};
   $('buyer').replaceChildren(textDiv('div', 'Etsy #' + summary.receiptId + ' — ' + summary.buyer, 'title'),
     textDiv('div', when(receipt.create_timestamp || receipt.created_timestamp || staged.receivedAt), 'tiny'));
-  write('item-summary', itemInfo(receipt));
+  const eu=data.euDispatch;
+  write('item-summary', itemInfo(receipt)+(eu?'\nEU dispatch · '+eu.provider+' · '+eu.origin+' → '+eu.destination+' · '+eu.profileName+'. Reconfirm origin before placing the order.':''));
   write('order-status', (summary.paid ? 'PAID' : 'NOT VERIFIED PAID') + ' · ' + (summary.status || 'needs review'));
   write('address', [receipt.name, receipt.first_line, receipt.second_line, receipt.city,
     receipt.state, receipt.zip, receipt.country_iso].filter(Boolean).join('\n') ||

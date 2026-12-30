@@ -1,3 +1,4 @@
+import {sizeLabelForLayout,catalogSize} from './landscape-labels.mjs';
 // Add a size to a live Etsy listing by hand (Listings → editor → Add a size).
 // The listing keeps every existing row; the new size gets one row per product
 // style already on the listing (Etsy needs every size × style combination),
@@ -60,11 +61,12 @@ export function planAddSize(shop, inventory, sizeText) {
   const first = products[0], sizeProp = propertyOf(first, isSize), styleProp = propertyOf(first, isStyle);
   if (!sizeProp || !styleProp || (first.property_values || []).length !== 2)
     throw Error('This listing\'s variations are not Size and Product - Style, so a size cannot be added here. Convert the listing first.');
-  const { size } = parseSizeInput(sizeText);
+  const { width, height } = parseSizeInput(sizeText);
+  const size = shop.layout==='landscape' ? catalogSize(width,height) : width+'x'+height;
   const existing = products.map(p => shop.normalizeSize(propertyOf(p, isSize)?.values?.[0]));
   if (existing.includes(size)) throw Error(size + ' is already on this listing. Switch it on in the table above instead.');
   const styles = [...new Set(products.map(p => String(propertyOf(p, isStyle)?.values?.[0] || '')).filter(Boolean))];
-  const label = sizeLabel(shop, size);
+  const label = sizeLabelForLayout(sizeLabel(shop, size),shop.layout);
   return {
     size, label, standard: Boolean(shop.labels[size]),
     styles: styles.map(style => {

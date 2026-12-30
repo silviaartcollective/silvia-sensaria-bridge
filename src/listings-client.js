@@ -738,6 +738,7 @@ function showTemplatesUpdated(at){
  el('tpl-updated').textContent=at?'Last saved '+new Date(at).toLocaleString():'Not saved yet';
 }
 function showTemplate(orientation){
+ el('horizontal-tools').classList.toggle('hidden',orientation!=='landscape');
  templateOrientation=orientation;
  fillTemplateForm(templates[orientation]||{});
  templateDirty=false;
@@ -794,6 +795,91 @@ el('tpl-save').addEventListener('click',async()=>{
  }catch(error){notice('tpl-status',String(error.message||error),true);}
  finally{btn.disabled=false;}
 });
+
+// Preview one listing per request, so a large catalog can be stopped safely.
+
+let hsBusy=false,hsStop=false,hsRows=[];
+function hsControls(){
+ const rows=hsRows.filter(r=>!r.box.disabled), count=rows.filter(r=>r.box.checked).length;
+ el('hs-apply').disabled=hsBusy||!count;
+ el('hs-apply').textContent='Update selected ('+count+')';
+ el('hs-all').disabled=hsBusy||!rows.length;
+ el('hs-all').textContent=count&&count===rows.length?'Clear selection':'Select all';
+ el('hs-stop').disabled=!hsBusy;
+ el('hs-scan').disabled=el('hs-ids').disabled=hsBusy;
+}
+const hsStatus=msg=>{el('hs-status').textContent=msg;};
+const hsPost=(id,body)=>request('/api/master-listings/'+id+'/landscape-labels',body);
+function hsReset(){hsRows=[];el('hs-results').replaceChildren();hsStatus('');hsControls();}
+el('hs-ids').addEventListener('input',hsReset);
+el('hs-stop').onclick=()=>{hsStop=true;hsStatus('Finishing current listing…');};
+el('hs-all').onclick=()=>{
+ const check=hsRows.some(r=>!r.box.disabled&&!r.box.checked);
+ for(const r of hsRows)if(!r.box.disabled)r.box.checked=check;
+ hsControls();
+};
+el('hs-scan').onclick=async()=>{
+ if(hsBusy)return;
+ hsReset();hsBusy=true;hsStop=false;hsControls();
+ try{
+  const items=new Map(),raw=el('hs-ids').value.trim();
+  if(raw){
+   for(const value of raw.split(/[\s,]+/)){
+    if(!/^\d{5,16}$/.test(value)||!Number.isSafeInteger(+value))throw Error('Enter numeric Etsy listing IDs.');
+    items.set(+value,'');
+   }
+  }else{
+   hsStatus('Finding linked listings…');
+   for(let offset=0;offset<=4900&&!hsStop;offset+=100){
+    const page=await request('/api/master-listings?offset='+offset);
+    for(const l of page.listings)if(l.artworkId&&!l.conversionUnfinished)items.set(l.listingId,l.state+' · '+l.title);
+    if(!page.hasMore)break;
+   }
+  }
+  let checked=0,failed=0;
+  for(const [id,title] of items){
+   if(hsStop)break;
+   hsStatus('Checking '+(++checked)+' of '+items.size+' · '+hsRows.length+' ready');
+   const row=document.createElement('div');
+   row.style.cssText='border-bottom:1px solid #ddd;padding:10px 0';
+   try{
+    const p=await hsPost(id,{preview:true});
+    if(!p.changes?.length){
+     if(!raw)continue;
+     row.textContent='#'+id+' · '+(p.reason||'Already width first');
+    }else{
+     const box=document.createElement('input'),label=document.createElement('label'),info=document.createElement('div');
+     box.type='checkbox';box.style.width='auto';box.onchange=hsControls;
+     label.append(box,' #'+id+' '+title);
+     const detail=document.createElement('details'),summary=document.createElement('summary');
+     summary.textContent=p.changes.length+' sizes · '+p.changes[0].from+' → '+p.changes[0].to;
+     detail.append(summary);
+     for(const c of p.changes){const line=document.createElement('div');line.textContent=c.from+' → '+c.to;detail.append(line);}
+     row.append(label,detail,info);hsRows.push({box,id,info,fingerprint:p.fingerprint});
+    }
+   }catch(e){failed++;row.textContent='#'+id+' · '+e.message;}
+   el('hs-results').append(row);
+  }
+  hsStatus((hsStop?'Stopped. ':'')+checked+' checked · '+hsRows.length+' ready · '+failed+' need review. Select listings to update.');
+ }catch(e){hsStatus(e.message);}
+ finally{hsBusy=false;hsControls();}
+};
+el('hs-apply').onclick=async()=>{
+ const chosen=hsRows.filter(r=>r.box.checked&&!r.box.disabled);
+ if(hsBusy||!chosen.length||!confirm('Update only the size labels on '+chosen.length+' selected Etsy listings? Active listings change immediately.'))return;
+ hsBusy=true;hsStop=false;hsControls();let done=0,failed=0;
+ try{
+  for(const row of chosen){
+   if(hsStop)break;
+   row.box.disabled=true;row.info.textContent='Saving and verifying…';
+   try{await hsPost(row.id,{confirm:'UPDATE HORIZONTAL LABELS',fingerprint:row.fingerprint});row.info.textContent='Verified on Etsy';done++;}
+   catch(e){row.info.textContent=e.message+' Preview again before retrying.';failed++;}
+   row.box.checked=false;
+   hsStatus(done+' verified · '+failed+' need review · '+(chosen.length-done-failed)+' remaining');
+   if(failed)break;
+  }
+ }finally{hsBusy=false;hsControls();}
+};
 
 const tab=new URL(location.href).searchParams.get('tab');
 showTab(['converter','templates','photos'].includes(tab)?tab:'master');

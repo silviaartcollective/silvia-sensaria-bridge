@@ -234,6 +234,7 @@ async function prodigiRecord({ productCode, size, frame, countryCode }) {
         sku,
         shippingMethod: quote?.shippingMethod || '',
         availableMethods: quote?.availableMethods || [],
+        dispatchCountries: quote?.fulfillmentLocations || [],
         resolvedItems: quote?.resolvedItems || []
       }
     });
