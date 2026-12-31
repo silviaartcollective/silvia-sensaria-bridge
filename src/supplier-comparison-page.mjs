@@ -5,7 +5,8 @@ export function renderSupplierComparisonPage({ configured = {} } = {}) {
   const ready = Boolean(configured.prodigi);
   const countryOptions = [
     { code: 'ALL', label: `All ${SILVIA_CURRENT_MARKETS.length} current markets` },
-    ...SILVIA_CURRENT_MARKETS
+    ...SILVIA_CURRENT_MARKETS,
+    {code:"JP",label:"Japan"}, {code:"KR",label:"South Korea"}
   ].map(item => `<option value="${item.code}"${item.code === 'CA' ? ' selected' : ''}>${item.label}</option>`).join('');
   const providerRows = [
     ['sensaria', 'Sensaria'],
@@ -85,12 +86,12 @@ select,button{border:1px solid var(--line);border-radius:9px;background:#fff;pad
 </section>
 <section class="card">
 <div class="controls">
-<div class="field"><label>Country</label><select id="country">${countryOptions}</select></div>
+<div class="field"><label for="rate-mode">Customer shipping</label><select id="rate-mode"><option value="draft">Draft where saved, otherwise Etsy</option><option value="live">Current Etsy rates</option><option value="free">Assume free shipping</option></select></div><div class="field"><label>Country</label><select id="country">${countryOptions}</select></div>
 <div class="field"><label>Product scope</label><select id="scope"><option value="ALL">All 49 variants</option><option value="P">Poster · 9</option><option value="C">Canvas · 8</option><option value="FC">Framed Canvas · 32</option></select></div>
 <button class="primary" id="scan" ${ready?'':'disabled'}>Scan selected country</button>
 <button id="retry-failed" disabled>Retry failed countries</button><button id="copy" disabled>Copy results</button><button id="download" disabled>Download JSON</button>
 </div>
-<div class="status" id="status">${ready?'Ready to scan. Select a country or choose All markets.':'Prodigi API setup is missing; comparison cannot build the base catalog rows.'}</div>
+<p class="sub"><a href="/shipping-profile">Edit shipping by country</a> · Estimates use the first-item rate. Missing country rates assume free shipping for planning only. Re-scan after changing the selection.</p><div class="status" id="status">${ready?'Ready to scan. Select a country or choose All markets.':'Prodigi API setup is missing; comparison cannot build the base catalog rows.'}</div>
 <div class="progress-wrap" id="progress-wrap"><div class="progress-bar" id="progress-bar"></div></div>
 <div class="summary" id="summary"></div>
 <div class="scroll"><table><thead><tr><th>Country</th><th>Product</th><th>Size</th><th>Finish</th><th>Sensaria</th><th>Prodigi</th><th>PrintShrimp</th><th>Printify</th><th>Gelato</th><th>Artelo</th><th>Printful</th><th>Lumaprints</th><th>Gooten</th><th>Winner</th><th>Est. contribution</th><th>Saves</th><th>Eligible</th></tr></thead><tbody id="rows"><tr><td colspan="17">Run a scan.</td></tr></tbody></table></div>
@@ -103,7 +104,7 @@ const launchCodes=${JSON.stringify(launchCodes)};const configured=${JSON.stringi
 const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=v=>v==null||!Number.isFinite(Number(v))?'—':'$'+Number(v).toFixed(2);
 function provider(record){if(!record)return '—';if(record.eligible&&record.totalUsd!=null){const adjusted=record.modeledLandedUsd??record.totalUsd;const m=record.meta||{};const facts=[m.material||m.productName,m.canvasThicknessInches?m.canvasThicknessInches+'" deep':'',m.deliveryDays&&m.deliveryDays.min!=null?(m.deliveryDays.min===m.deliveryDays.max?m.deliveryDays.min:m.deliveryDays.min+'–'+m.deliveryDays.max)+(m.deliveryDays.businessDays?' business':'')+' days':''].filter(Boolean).join(' · ');return '<strong>'+money(adjusted)+'</strong><div class="note">quoted '+money(record.totalUsd)+(record.productCost!=null&&record.shippingCost!=null&&m.material?' ('+money(record.productCost)+' + '+money(record.shippingCost)+' ship)':'')+(record.contingencyUsd>0?' · reserve '+money(record.contingencyUsd):'')+(String(record.currency).toUpperCase()==='GBP'?' · £'+Number(record.originalTotal).toFixed(2):'')+'</div>'+(facts?'<div class="note" title="'+esc(record.basis||'')+'">'+esc(facts)+'</div>':'')+(record.estimatedProfit?'<div class="note">profit '+money(record.estimatedProfit.contributionUsd)+'</div>':'');}return '<span class="pill '+(record.status==='error'?'warn':'')+'" title="'+esc(record.reason||'')+'">'+esc(record.status||'unavailable')+'</span>';}
-function render(list,final=true){currentRows=list;const wins={Sensaria:0,Prodigi:0,Artelo:0,PrintShrimp:0,Printify:0,Gelato:0,Printful:0,Lumaprints:0,Gooten:0};let reviews=0;rows.innerHTML=list.map(r=>{if(wins[r.winner]!=null)wins[r.winner]++;if(r.marginStatus==='review')reviews++;const s=r.suppliers||{};return '<tr><td>'+esc(r.country||r.countryCode)+'</td><td>'+esc(r.product)+'</td><td>'+esc(r.size)+'</td><td>'+esc(r.finish)+'</td><td>'+provider(s.sensaria)+'</td><td>'+provider(s.prodigi)+'</td><td>'+provider(s.printshrimp)+'</td><td>'+provider(s.printify)+'</td><td>'+provider(s.gelato)+'</td><td>'+provider(s.artelo)+'</td><td>'+provider(s.printful)+'</td><td>'+provider(s.lumaprints)+'</td><td>'+provider(s.gooten)+'</td><td><strong>'+esc(r.winner||'—')+'</strong>'+(r.winner&&r.comparisonStatus==='partial'?'<div class="note" title="'+esc((r.missingProviders||[]).join(', '))+' could not be checked">cheapest verified · '+esc((r.missingProviders||[]).length)+' not checked</div>':'')+'</td><td>'+(r.profitScenario?money(r.profitScenario.contributionUsd)+(r.marginStatus==='review'?' <span class="pill warn">review</span>':''):'—')+'</td><td>'+money(r.savingsVsNextBestUsd)+'</td><td>'+esc(r.eligibleSupplierCount||0)+'</td></tr>';}).join('')||'<tr><td colspan="17">No rows returned.</td></tr>';
+function render(list,final=true){currentRows=list;const wins={Sensaria:0,Prodigi:0,Artelo:0,PrintShrimp:0,Printify:0,Gelato:0,Printful:0,Lumaprints:0,Gooten:0};let reviews=0;rows.innerHTML=list.map(r=>{if(wins[r.winner]!=null)wins[r.winner]++;if(r.marginStatus==='review')reviews++;const s=r.suppliers||{};return '<tr><td>'+esc(r.country||r.countryCode)+'<div class="note">'+(r.shipping?esc(r.shipping.source)+' · '+money(r.shipping.usd)+' ship · '+esc(r.shipping.profile):'Free assumption')+'</div></td><td>'+esc(r.product)+'</td><td>'+esc(r.size)+'</td><td>'+esc(r.finish)+'</td><td>'+provider(s.sensaria)+'</td><td>'+provider(s.prodigi)+'</td><td>'+provider(s.printshrimp)+'</td><td>'+provider(s.printify)+'</td><td>'+provider(s.gelato)+'</td><td>'+provider(s.artelo)+'</td><td>'+provider(s.printful)+'</td><td>'+provider(s.lumaprints)+'</td><td>'+provider(s.gooten)+'</td><td><strong>'+esc(r.winner||'—')+'</strong>'+(r.winner&&r.comparisonStatus==='partial'?'<div class="note" title="'+esc((r.missingProviders||[]).join(', '))+' could not be checked">cheapest verified · '+esc((r.missingProviders||[]).length)+' not checked</div>':'')+'</td><td>'+(r.profitScenario?money(r.profitScenario.contributionUsd)+(r.marginStatus==='review'?' <span class="pill warn">review</span>':''):'—')+'</td><td>'+money(r.savingsVsNextBestUsd)+'</td><td>'+esc(r.eligibleSupplierCount||0)+'</td></tr>';}).join('')||'<tr><td colspan="17">No rows returned.</td></tr>';
 summary.innerHTML='<span>Rows: <strong>'+list.length+'</strong></span><span>Reviews: <strong>'+reviews+'</strong></span><span>Sensaria wins: <strong>'+wins.Sensaria+'</strong></span><span>Prodigi wins: <strong>'+wins.Prodigi+'</strong></span><span>PrintShrimp: <strong>'+wins.PrintShrimp+'</strong></span><span>Printify: <strong>'+wins.Printify+'</strong></span><span>Gelato: <strong>'+wins.Gelato+'</strong></span><span>Printful: <strong>'+wins.Printful+'</strong></span><span>Lumaprints: <strong>'+wins.Lumaprints+'</strong></span><span>Gooten: <strong>'+wins.Gooten+'</strong></span>';copy.disabled=!list.length;download.disabled=!list.length;if(final)status.textContent='Final supplier comparison complete. Live fulfillment remains unchanged.';}
 async function testProvider(key){const state=document.getElementById('provider-state-'+key),detail=document.getElementById('provider-detail-'+key),button=document.querySelector('[data-provider-test="'+key+'"]');if(button)button.disabled=true;if(state){state.className='pill warn';state.textContent='Testing…'}if(detail)detail.textContent='Contacting provider API…';try{const r=await fetch('/api/providers/test',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({provider:key})});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'Connection failed');if(state){state.className='pill';state.textContent='Connected'}let info='Connection verified';if(key==='printify')info='Connected · '+Number(d.wallArtBlueprintCount||0)+' wall-art blueprints · '+Number(d.shopCount||0)+' shop(s)';if(key==='gelato')info='Connected · '+Number(d.catalogCount||0)+' catalogs';if(key==='prodigi')info='Connected · '+Number(d.catalogVariantCount||0)+' mapped variants';if(key==='printful')info='Connected · '+Number(d.storeCount||0)+' store(s)'+(d.needsStoreId?' · set PRINTFUL_STORE_ID':'');if(key==='lumaprints')info='Connected · '+Number(d.storeCount||0)+' store(s)'+(d.sandbox?' · sandbox':'')+((d.stores||[]).length?' · '+d.stores.map(x=>(x.name||'Store')+' (Store ID '+x.id+')').join(', '):'')+(!d.storeIdConfigured?' · copy the Store ID into LUMAPRINTS_STORE_ID in Render':d.storeIdMatches===false?' · LUMAPRINTS_STORE_ID matches none of these stores':'')+((d.storeCount||0)===0?' · create a Standard Store in the Lumaprints dashboard first':'');if(key==='gooten')info='Connected · '+Number(d.productCount||0)+' products · billing key '+(d.partnerBillingKeyVerified?'verified':d.partnerBillingKeyConfigured?'not verified':'not configured');if(detail)detail.textContent=info;return true;}catch(e){if(state){state.className='pill warn';state.textContent='Failed'}if(detail)detail.textContent=String(e.message||e);return false;}finally{if(button)button.disabled=false;}}
 document.querySelectorAll('[data-provider-test]').forEach(btn=>btn.addEventListener('click',async()=>{providerStatus.textContent='Testing '+btn.dataset.provider+'…';const ok=await testProvider(btn.dataset.provider);providerStatus.textContent=ok?'Connection verified.':'Connection test failed. See provider row for details.';}));
@@ -124,6 +125,7 @@ async function comparisonJson(response,stage){
  if(!response.ok||!data.ok)throw new Error(stage+': '+(data.error||'HTTP '+response.status));
  return data;
 }
+const rateMode=document.getElementById('rate-mode');
 async function fetchCountry(code,products){
  const endpoint='/api/suppliers/compare';
  const params='&products='+encodeURIComponent(products);
@@ -136,7 +138,7 @@ async function fetchCountry(code,products){
   await new Promise(resolve=>setTimeout(resolve,2500));
   let job;
   try{
-   job=await comparisonJson(await fetch(endpoint+'/jobs/'+encodeURIComponent(started.jobId),
+   job=await comparisonJson(await fetch(endpoint+'/jobs/'+encodeURIComponent(started.jobId)+'?rates='+rateMode.value,
     {cache:'no-store'}),code+' progress');
    consecutivePollFailures=0;
   }catch(error){
@@ -167,7 +169,7 @@ async function fetchCountryReliable(code,products){
  throw new Error(lastError||'Supplier scan failed.');
 }
 async function runSupplierComparison(codes,products,preserve=false){
- scan.disabled=true;retryFailed.disabled=true;
+ rateMode.disabled=true;scan.disabled=true;retryFailed.disabled=true;
  if(!preserve){copy.disabled=true;download.disabled=true;currentRows=[]}
  const combined=preserve?[...currentRows]:[];
  const failures=[],failedCodes=[];
@@ -200,7 +202,7 @@ async function runSupplierComparison(codes,products,preserve=false){
   }else status.textContent='Final supplier comparison complete: '+
     codes.length+' countries verified. Live fulfillment remains unchanged.';
  }finally{
-  scan.disabled=false;
+  rateMode.disabled=false;scan.disabled=false;
   retryFailed.disabled=!failedCountryCodes.length;
  }
 }
@@ -211,7 +213,7 @@ scan&&scan.addEventListener('click',()=>runSupplierComparison(
 retryFailed&&retryFailed.addEventListener('click',()=>runSupplierComparison(
  [...failedCountryCodes],lastProducts,true
 ));
-copy&&copy.addEventListener('click',async()=>{const lines=[['Country','Product','Size','Finish','Winner','Winner adjusted USD','Contribution USD','Margin status'].join('\\t')];for(const r of currentRows)lines.push([r.countryCode,r.product,r.size,r.finish,r.winner,r.winnerTotalUsd??'',r.profitScenario?.contributionUsd??'',r.marginStatus].join('\\t'));await navigator.clipboard.writeText(lines.join('\\n'));status.textContent='Copied '+currentRows.length+' rows.';});
+copy&&copy.addEventListener('click',async()=>{const lines=[['Country','Product','Size','Finish','Winner','Winner adjusted USD','Contribution USD','Margin status','Buyer shipping USD','Rate source'].join('\\t')];for(const r of currentRows)lines.push([r.countryCode,r.product,r.size,r.finish,r.winner,r.winnerTotalUsd??'',r.profitScenario?.contributionUsd??'',r.marginStatus,r.shipping?.usd??0,r.shipping?.source||'Free assumption'].join('\\t'));await navigator.clipboard.writeText(lines.join('\\n'));status.textContent='Copied '+currentRows.length+' rows.';});
 download&&download.addEventListener('click',()=>{const data={generatedAt:new Date().toISOString(),source:'Silvia Art Collective Final Supplier Comparison',expectedCountryCodes:launchCodes,failedCountries,failedCountryCodes,rowCount:currentRows.length,rows:currentRows};const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='silvia-final-supplier-scan-'+new Date().toISOString().slice(0,10)+'.json';a.click();URL.revokeObjectURL(url);});
 function label(){scan.textContent=country.value==='ALL'?'Scan all countries':'Scan selected country'}country&&country.addEventListener('change',label);label();
 })();
