@@ -24,6 +24,10 @@ export function landedCostPolicy() {
     prodigiDomesticReserve: percent('SAC_PRODIGI_DOMESTIC_RESERVE_PERCENT', 15),
     prodigiEuReserve: percent('SAC_PRODIGI_EU_RESERVE_PERCENT', 28),
     prodigiCrossBorderReserve: percent('SAC_PRODIGI_CROSS_BORDER_RESERVE_PERCENT', 30),
+    prodigiCrossBorderByCountry: {
+      JP: percent('SAC_PRODIGI_JP_CROSS_BORDER_RESERVE_PERCENT', 5),
+      KR: percent('SAC_PRODIGI_KR_CROSS_BORDER_RESERVE_PERCENT', 5)
+    },
     arteloTaxReserve: percent('SAC_ARTELO_TAX_RESERVE_PERCENT', 20),
     arteloCanadaReserve: percent('SAC_ARTELO_CANADA_RESERVE_PERCENT', 18),
     arteloEuropeReserve: percent('SAC_ARTELO_EU_RESERVE_PERCENT', 28),
@@ -54,15 +58,22 @@ export function estimateSupplierLandedCost(record, { countryCode, policy = lande
     confidence = 'estimated';
     assumptions = 'Sales tax, possible import/brokerage and unverified fulfillment location: planning contingency, not confirmed charges.';
   } else if (provider === 'Prodigi') {
-    const locations = record.meta?.fulfillmentLocations || [];
+    const countryReserve = policy.prodigiCrossBorderByCountry?.[destination];
+    // The custom-size lookup calls the origin list dispatchCountries.
+    const locations = record.meta?.fulfillmentLocations ??
+      (countryReserve != null ? record.meta?.dispatchCountries : undefined) ?? [];
     const sameCountry = locations.length > 0 && locations.every(code => String(code).toUpperCase() === destination);
-    rate = !sameCountry ? policy.prodigiCrossBorderReserve :
-      destination === 'US' ? policy.prodigiUsDomesticReserve :
-      EU_MARKETS.has(destination) ? policy.prodigiEuReserve : policy.prodigiDomesticReserve;
     confidence = 'estimated';
-    assumptions = sameCountry
-      ? 'Local production indicated; taxes estimated; verify final quote and invoice.'
-      : 'Cross-border origin or unknown production location; tax/duties/brokerage contingency. Final charges remain unverified.';
+    if (sameCountry) {
+      rate = destination === 'US' ? policy.prodigiUsDomesticReserve :
+        EU_MARKETS.has(destination) ? policy.prodigiEuReserve : policy.prodigiDomesticReserve;
+      assumptions = 'Local production indicated; taxes estimated; verify final quote and invoice.';
+    } else {
+      rate = countryReserve ?? policy.prodigiCrossBorderReserve;
+      assumptions = countryReserve != null
+        ? 'Destination-specific operating buffer for cross-border or unknown origin. Verify final supplier charges against the invoice.'
+        : 'Cross-border origin or unknown production location; tax/duties/brokerage contingency. Final charges remain unverified.';
+    }
   } else if (provider === 'Artelo') {
     rate = destination === 'US' ? policy.arteloUsReserve :
       destination === 'CA' ? policy.arteloCanadaReserve :
