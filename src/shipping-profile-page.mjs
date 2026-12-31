@@ -1,12 +1,3 @@
-function esc(value) {
-  return String(value ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#039;');
-}
-
 export function renderShippingProfilePage() {
   return `<!doctype html>
 <html lang="en">
@@ -31,6 +22,12 @@ input:focus{outline:2px solid #cfd9cf;border-color:#9bab9b}.btn{border:0;border-
 .market-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.market{display:flex;align-items:center;gap:9px;border:1px solid var(--line);border-radius:10px;padding:10px;background:#fff;font-size:13px}.market input{width:auto;margin:0}
 .actions{display:flex;gap:10px;flex-wrap:wrap}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.list{display:grid;gap:8px}.item{padding:10px;border-radius:9px;background:#f7f4ee;border:1px solid var(--line);font-size:12px;line-height:1.45}
 @media(max-width:920px){.grid{grid-template-columns:1fr}.market-grid{grid-template-columns:repeat(2,1fr)}}@media(max-width:720px){.shell{grid-template-columns:1fr}aside{display:none}main{padding:24px 18px}.top{flex-direction:column}.market-grid,.twocol{grid-template-columns:1fr}h1{font-size:32px}}
+[hidden]{display:none!important} main{min-width:0}.card,.status{margin-bottom:16px}.sub{line-height:1.65}.btn{font-size:13px;display:inline-block;text-decoration:none}.badge{white-space:nowrap}
+.rate{display:grid;grid-template-columns:1.2fr 1.15fr 1fr 1fr;align-items:center;gap:12px;padding:8px 14px;border-bottom:1px solid var(--line);font-size:13px;font-variant-numeric:tabular-nums}
+.heading{color:var(--muted);font-size:12px;padding-block:14px}.chosen{background:rgba(115,155,105,.14)}.tick{display:flex;align-items:center;gap:10px;cursor:pointer;font-size:14px}.tick input{width:17px;height:17px;accent-color:#587052}
+.rate input[type=number]{padding:9px 10px;font-size:14px;font-weight:500}.rate input:disabled{opacity:.62;background:transparent}.rate label span{display:none}.now{color:var(--muted)}.tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:16px 0;background:var(--panel);position:sticky;bottom:0}.tools .hint{font-size:12px}#apply{background:#8d4729}#origin{margin-bottom:12px}#origin input{max-width:260px}
+@media(max-width:850px){.rate{grid-template-columns:1fr 1fr;padding:12px 4px}.heading{display:none}.rate label span{display:inline}.now:before{content:'Etsy · '}.tools{gap:6px}.btn{padding:10px}.card{padding:14px}.tick{font-size:13px}}
+.chooser{margin:0 0 20px}.chooser select{padding:10px;border:1px solid var(--line);border-radius:9px;font:inherit;background:var(--panel);color:inherit;width:100%;min-width:0}.chooser{grid-template-columns:minmax(0,1fr)}
 </style>
 </head>
 <body>
@@ -58,167 +55,175 @@ input:focus{outline:2px solid #cfd9cf;border-color:#9bab9b}.btn{border:0;border-
   <div class="foot">Silvia Art Collective<br>Private fulfillment service</div>
 </aside>
 <main>
-  <div class="top">
-    <div><h1>Etsy shipping profile</h1><p class="sub">Create the Silvia free-shipping profile directly in Etsy and use it automatically for new app-created listings.</p></div>
-    <div class="badge" id="scope-badge">Checking Etsy permissions…</div>
-  </div>
-
-  <div class="grid">
-    <section class="card">
-      <h2>Silvia Sensaria Free Shipping</h2>
-      <p class="section-sub">The preset below intentionally excludes Everywhere Else and the high-cost markets we removed. All selected destinations are free shipping on Etsy; Sensaria shipping remains your fulfillment cost.</p>
-
-      <form id="profile-form" class="form">
-        <label>Profile title
-          <input id="title" value="Silvia Sensaria Free Shipping" maxlength="100" readonly>
-        </label>
-
-        <div class="twocol">
-          <label>Ships from
-            <input value="Canada" readonly>
-          </label>
-          <label>Origin postal code
-            <input id="origin_postal_code" class="mono" placeholder="Enter your Canadian postal code" required>
-          </label>
-        </div>
-
-        <div class="twocol">
-          <label>Canada delivery time <span class="hint">transit only</span>
-            <input id="domestic_days" value="2–6 business days" readonly>
-          </label>
-          <label>International delivery time <span class="hint">transit only</span>
-            <input id="international_days" value="2–6 business days" readonly>
-          </label>
-        </div>
-
-        <div>
-          <div style="font-size:12px;font-weight:650;margin-bottom:8px">Destinations</div>
-          <div class="market-grid" id="market-grid"></div>
-        </div>
-
-        <div class="status">
-          <strong>Pricing:</strong> Free shipping to every selected destination. This profile controls what the buyer sees on Etsy; it does not change Sensaria's actual shipping charge.
-        </div>
-
-        <div class="actions">
-          <button class="btn" id="create-btn" type="submit" disabled>Create Etsy Shipping Profile</button>
-          <button class="btn secondary" id="select-all" type="button">Select all preset markets</button>
-        </div>
-        <div class="status" id="result">Loading the Etsy profile status…</div>
-      </form>
-
-    </section>
-
-    <section class="card">
-      <h2>App behavior</h2>
-      <p class="section-sub">Once created, this profile becomes the default shipping profile for new Silvia drafts made by Product Creator.</p>
-      <div class="list">
-        <div class="item"><strong>No Everywhere Else.</strong><br>Only the checked countries are included.</div>
-        <div class="item"><strong>Existing Etsy listings are not changed.</strong><br>This controls new listings created by the app. You can bulk-apply the new profile to older listings in Etsy later if wanted.</div>
-        <div class="item"><strong>shops_w permission required.</strong><br>If the badge says reconnect, use the button below and save the new Etsy refresh token in Render.</div>
-      </div>
-      <button class="btn secondary" type="button" style="width:100%;margin-top:14px" onclick="location.href='/etsy/connect'">Reconnect Etsy</button>
-    </section>
-  </div>
+  <div class="top"><div><h1>Shipping by country</h1>
+    <p class="sub" id="profile">Reading your Etsy profile…</p></div>
+    <a class="btn secondary" href="/compare">Supplier comparison ↗</a></div>
+  <div id="message" role="status" class="status">Loading rates…</div>
+  <section id="editor" hidden class="card">
+    <label class="chooser">Etsy shipping profile<select id="picker"></select></label>
+    <div class="top"><div><h2 id="currency">Customer rates</h2>
+      <p class="sub">Select only the rows to change. Unselected destinations stay as they are on Etsy.</p>
+      <p class="sub">A country's rates apply to all sizes and styles on every listing using this profile.</p></div>
+      <span class="badge" id="count"></span></div>
+    <label id="origin" hidden>Origin postal code for new profile<input id="postal" autocomplete="postal-code"></label>
+    <div class="rates" id="rates"></div>
+    <div class="tools">
+      <button class="btn" id="save" type="button">Save draft</button>
+      <button class="btn secondary" id="review" type="button" disabled>Preview Etsy changes</button>
+      <button class="btn secondary" id="clear" type="button">Clear selection</button>
+      <span class="hint" id="state"></span>
+    </div>
+    <p class="sub">Each shop has one planning draft. Saving replaces the previous draft. Use Supplier Comparison to check first-item profit with your saved rates.</p>
+  </section>
+  <section class="card" id="preview" hidden>
+    <h2 id="review-title">Review changes</h2>
+    <p class="section-sub" id="impact"></p>
+    <div id="diff"></div>
+    <label class="tick" id="zero-note" hidden><input id="zero" type="checkbox">I understand the marked paid rates will become zero.</label>
+    <div class="tools"><button type="button" class="btn" id="apply" disabled>Update Etsy profile</button>
+    <button class="btn secondary" type="button" id="cancel">Cancel</button></div>
+  </section>
 </main>
 </div>
-
 <script>
-const badge=document.getElementById('scope-badge');
-const result=document.getElementById('result');
-const createButton=document.getElementById('create-btn');
-const marketGrid=document.getElementById('market-grid');
-const titleInput=document.getElementById('title');
-const postalInput=document.getElementById('origin_postal_code');
-let preset=[];
-
-function escHtml(value){return String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[ch]))}
-function renderMarkets(items){
-  preset=items||[];
-  marketGrid.innerHTML=preset.map(x=>'<label class="market"><input type="checkbox" name="market" value="'+escHtml(x.countryIso)+'" checked><span>'+escHtml(x.name)+'</span></label>').join('');
+const el=id=>document.getElementById(id);
+let data, preview, busy=false, dirty=false;
+function message(text,kind=''){
+  el('message').textContent=text;
+  el('message').className='status '+kind;
 }
-function selectedMarkets(){return Array.from(document.querySelectorAll('input[name="market"]:checked')).map(x=>x.value)}
-document.getElementById('select-all').addEventListener('click',()=>document.querySelectorAll('input[name="market"]').forEach(x=>x.checked=true));
-
-async function load(){
-  try{
-    const r=await fetch('/api/shipping-profile',{cache:'no-store'});
-    const d=await r.json();
-    if(!r.ok)throw new Error(d.error||'Could not load shipping profile settings.');
-    titleInput.value=d.defaults?.title||titleInput.value;
-    if(d.shopPostalCode)postalInput.value=d.shopPostalCode;
-    renderMarkets(d.defaults?.destinations||[]);
-    const scopes=new Set(String(d.scopes||'').trim().split(' ').map(x=>x.trim()).filter(Boolean));
-    if(!scopes.has('shops_w')){
-      badge.textContent='Reconnect Etsy · shops_w needed';
-      result.className='status warn';
-      result.innerHTML='Etsy is connected, but the current token does not include <strong>shops_w</strong>.<br><br><strong>Current token scopes:</strong> <span class="mono">'+escHtml(d.scopes||'(none returned)')+'</span><br><br>Reconnect Etsy, save the new refresh token in Render, then return here.';
-      createButton.disabled=true;
-      return;
-    }
-    badge.textContent='Etsy shop access ready';
-    createButton.disabled=false;
-    const domestic=d.defaults?.domesticDelivery||{minDays:2,maxDays:6};
-    const international=d.defaults?.internationalDelivery||{minDays:2,maxDays:6};
-    document.getElementById('domestic_days').value=domestic.minDays+'–'+domestic.maxDays+' business days';
-    document.getElementById('international_days').value=international.minDays+'–'+international.maxDays+' business days';
-
-    if(d.managedProfile){
-      result.className='status ok';
-      result.innerHTML='<strong>Managed profile already exists.</strong><br>'+escHtml(d.managedProfile.title)+' · Profile ID '+escHtml(d.managedProfile.shipping_profile_id)+'. Press Update to sync the existing Etsy profile to the current Silvia shipping settings.';
-      createButton.textContent='Update Etsy Shipping Profile';
-      createButton.disabled=false;
-    }else{
-      result.className='status';
-      result.textContent='Ready to create the profile in Etsy.';
-      createButton.textContent='Create Etsy Shipping Profile';
-    }
-  }catch(error){
-    badge.textContent='Etsy setup needs attention';
-    result.className='status error';
-    result.textContent=error.message||String(error);
+async function request(body,profile){
+  const response=await fetch('/api/shipping-profile'+(profile?'?profile='+encodeURIComponent(profile):''),body?{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,revision:data.revision,profile:data.snapshot.profileId||'new'})
+  }:{cache:'no-store'});
+  const result=await response.json();
+  if(!response.ok || !result.ok)throw Error(result.error||'Failed to read shipping rates.');
+  return result;
+}
+function ratesText(row){
+  return row?row.first.toFixed(2)+' / '+row.extra.toFixed(2):'No country rate';
+}
+function selected(){return data.snapshot.countries.filter(c=>el('pick-'+c.code).checked)}
+function refresh(){
+  const count=selected().length;
+  el('picker').disabled=busy;
+  el('count').textContent=count+' selected';
+  el('save').disabled=busy||!dirty;
+  el('review').disabled=busy||dirty||!count||data.stale;
+  el('apply').disabled=busy||!preview||!data.snapshot.canWrite||
+    (preview.changes.some(c=>c.reset)&&!el('zero').checked);
+  el('clear').disabled=busy||!count;
+  el('state').textContent=dirty?'Unsaved changes':data.draft?.changes.length?'Draft saved in this app':'No pending rates';
+  for(const field of document.querySelectorAll('#rates input, #postal'))field.disabled=busy;
+  for(const c of data.snapshot.countries){
+    const on=el('pick-'+c.code).checked;
+    for(const k of ['first','extra'])el(k+'-'+c.code).disabled=busy||!on;
+    el('row-'+c.code).classList.toggle('chosen',on);
   }
 }
-
-document.getElementById('profile-form').addEventListener('submit',async(event)=>{
-  event.preventDefault();
-  const destinations=selectedMarkets();
-  if(!destinations.length){result.className='status error';result.textContent='Select at least one destination.';return;}
-  createButton.disabled=true;
-  const updating=createButton.textContent.includes('Update');
-  createButton.textContent=updating?'Updating Etsy…':'Creating in Etsy…';
-  result.className='status';
-  result.textContent=(updating?'Updating the existing shipping profile for ':'Creating the shipping profile and ')+destinations.length+' destinations…';
-  try{
-    const r=await fetch('/api/shipping-profile',{
-      method:'POST',
-      headers:{'content-type':'application/json'},
-      body:JSON.stringify({
-        title:'Silvia Sensaria Free Shipping',
-        origin_postal_code:postalInput.value.trim(),
-        destinations
-      })
-    });
-    const d=await r.json();
-    if(!r.ok)throw new Error(d.error||'Could not create Etsy shipping profile.');
-    result.className='status ok';
-    if(d.updatedExisting){
-      result.innerHTML='<strong>Existing shipping profile updated.</strong><br>Profile ID '+escHtml(d.shippingProfileId)+' · '+escHtml(d.destinationCount)+' destinations · free shipping · 2–6 business day transit.';
-      createButton.textContent='Updated';
-    }else{
-      result.innerHTML='<strong>Shipping profile created.</strong><br>Profile ID '+escHtml(d.shippingProfileId)+' · '+escHtml(d.destinationCount)+' destinations · free shipping. Product Creator will now select it automatically.';
-      createButton.textContent='Created';
-    }
-  }catch(error){
-    result.className='status error';
-    result.textContent=error.message||String(error);
-    createButton.disabled=false;
-    createButton.textContent=updating?'Update Etsy Shipping Profile':'Create Etsy Shipping Profile';
+function closeReview(){
+  preview=null;
+  el('preview').hidden=true;
+  el('zero').checked=false;
+  refresh();
+}
+function change(){
+  dirty=true;
+  closeReview();
+  message('Save your changes to refresh the profit preview. Etsy is unchanged.');
+}
+function draw(view){
+  data=view;
+  dirty=false;
+  const s=data.snapshot;
+  el('editor').hidden=false;
+  const picker=el('picker');
+  picker.replaceChildren();
+  const choices=s.allowNew?[{id:'new',title:'New profile · '+s.title},...s.choices]:s.choices;
+  for(const item of choices){
+    const opt=document.createElement('option');
+    opt.value=item.id;
+    opt.textContent=item.title+(item.id==='new'?'':' · #'+item.id);
+    picker.appendChild(opt);
   }
+  picker.value=String(s.profileId||'new');
+  el('profile').textContent=s.title+' · '+(s.profileId?'Etsy #'+s.profileId:'New profile')+' · Ships from '+s.origin+
+    (s.otherCount?' · '+s.otherCount+' other Etsy destinations will be preserved':'');
+  el('currency').textContent='Customer rates in '+s.currency;
+  el('origin').hidden=Boolean(s.profileId);
+  el('postal').value=data.draft?.postal||s.postal;
+  const order=code=>code==='JP'?-2:code==='KR'?-1:0;
+  const sorted=s.countries.slice().sort((a,b)=>order(a.code)-order(b.code));
+  el('rates').innerHTML='<div class="rate heading"><b>Choose country</b><b>Etsy · first / extra</b><b>First item</b><b>Additional item</b></div>'+
+    sorted.map(({code,name,live})=>{
+      const pending=data.draft?.changes.find(d=>d.code===code);
+      const rate=pending||live;
+      const field=(k,title)=>'<label><span>'+title+'</span><input id="'+k+'-'+code+'" aria-label="'+name+' '+title+'" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Enter rate" value="'+(rate?rate[k].toFixed(2):'')+'"></label>';
+      return '<div class="rate" id="row-'+code+'"><label class="tick"><input type="checkbox" id="pick-'+code+'" '+(pending?'checked':'')+'>'+name+'</label>'+
+        '<div class="now">'+ratesText(live)+'</div>'+field('first','First item')+field('extra','Additional item')+'</div>';
+    }).join('');
+  closeReview();
+  message(view.stale?'The shop draft uses a different profile or earlier rates. Saving will replace it.':
+    data.draft?.changes.length?'Saved draft loaded. Etsy rates are shown alongside your proposed rates.':
+    'Select a country and enter both rates. Enter 0 for free shipping.','');
+}
+async function run(fn){
+  if(busy)return;
+  busy=true;
+  if(data)refresh();
+  try{await fn()}catch(e){
+    if(data)closeReview();
+    message(e.message,'error');
+    el('message').scrollIntoView({block:'nearest'});
+  }finally{busy=false;if(data)refresh()}
+}
+el('picker').onchange=()=>run(async()=>{
+  const target=el('picker').value;
+  el('picker').value=String(data.snapshot.profileId||'new');
+  if(dirty&&!confirm('Discard your unsaved edits and switch profiles?'))return;
+  draw(await request(null,target));
 });
-
-
-load();
+el('rates').addEventListener('input',change);
+el('postal').addEventListener('input',change);
+el('clear').onclick=()=>{
+  for(const c of selected())el('pick-'+c.code).checked=false;
+  change();
+};
+el('save').onclick=()=>run(async()=>{
+  const rates=selected().map(({code})=>({code,first:el('first-'+code).value,extra:el('extra-'+code).value}));
+  draw(await request({action:'save',rates,postal:el('postal').value,snapshot:data.snapshot}));
+  message('Draft '+(rates.length?'saved':'cleared')+'. No changes sent to Etsy.','ok');
+});
+el('cancel').onclick=closeReview;
+el('zero').onchange=refresh;
+el('review').onclick=()=>run(async()=>{
+  preview=await request({action:'preview'});
+  const s=data.snapshot;
+  el('diff').replaceChildren();
+  for(const c of preview.changes){
+    const p=document.createElement('p');
+    p.className='status '+(c.reset?'warn':'');
+    p.textContent=(c.live?'Update ':'Add ')+c.name+' · '+ratesText(c.live)+' → '+ratesText(c)+
+      (c.reset?' · Paid rate becomes zero':'')+(c.live?'':' · '+c.minDays+'–'+c.maxDays+' transit days');
+    el('diff').appendChild(p);
+  }
+  el('review-title').textContent='Review '+preview.changes.length+' changes · first / additional in '+s.currency;
+  el('impact').textContent=(s.profileId?'Changes will affect all listings using '+s.title+'. Other destinations and existing transit times stay unchanged.':
+    'This creates a new Etsy profile from '+s.origin+' '+data.draft.postal+'.')+
+    (s.canWrite?' The preview expires in ten minutes.':' Reconnect Etsy with shop write access before applying.');
+  el('zero-note').hidden=!preview.changes.some(c=>c.reset);
+  el('apply').textContent=s.profileId?'Update Etsy profile':'Create Etsy profile';
+  el('preview').hidden=false;
+  el('preview').scrollIntoView({block:'nearest'});
+});
+el('apply').onclick=()=>run(async()=>{
+  if(!preview||!confirm('Send the reviewed shipping rates to Etsy now for '+preview.changes.map(c=>c.name).join(', ')+'?'))return;
+  const result=await request({action:'apply',id:preview.id,confirm:true,confirmZero:el('zero').checked});
+  closeReview();
+  draw(await request());
+  message('Etsy updated for '+result.done.join(', ')+'.','ok');
+});
+run(async()=>draw(await request()));
 </script>
 </body>
 </html>`;

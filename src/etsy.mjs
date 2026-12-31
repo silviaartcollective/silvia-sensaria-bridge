@@ -339,8 +339,8 @@ export async function updateShopShippingProfileDestination({
   const body = new URLSearchParams({
     primary_cost: String(Number(primaryCost)),
     secondary_cost: String(Number(secondaryCost)),
-    min_delivery_days: String(Number(minDeliveryDays)),
-    max_delivery_days: String(Number(maxDeliveryDays))
+    ...(minDeliveryDays == null ? {} : {min_delivery_days:String(Number(minDeliveryDays))}),
+    ...(maxDeliveryDays == null ? {} : {max_delivery_days:String(Number(maxDeliveryDays))})
   });
 
   const response = await fetch(

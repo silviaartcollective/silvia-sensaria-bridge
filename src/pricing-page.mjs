@@ -48,19 +48,19 @@ export function renderPricingPage() {
 </aside>
 <main class="shell">
 <h1>Silvia pricing & profitability</h1>
-<p class="sub">Current Silvia CAD price ladder → Etsy USD, current shop sale, free customer shipping, Sensaria fulfillment, and destination planning tax.</p>
-<div class="notice"><strong>Important:</strong> Silvia now uses free shipping on Etsy. Sensaria Basic shipping is absorbed by Silvia and reduces profit. Tax outside the verified British Columbia example is a planning assumption only; actual Sensaria supplier tax can differ.</div>
+<p class="sub">Current Silvia CAD price ladder → Etsy USD, current shop sale, customer shipping, Sensaria fulfillment, and destination planning tax.</p>
+<div class="notice">Estimates include first-item shipping revenue and deduct Sensaria fulfillment and supplier tax. Etsy fees and advertising are excluded. Supplier Comparison includes a fee reserve.</div><p class="sub"><a href="/shipping-profile">Edit shipping by country</a> · Estimates use the first-item rate. Missing country rates assume free shipping for planning only. <a href="/compare">Compare Japan and South Korea</a></p>
 
 <section class="card">
   <div class="controls">
     <label>Profitability destination
       <select id="market"><option value="CA">Loading markets…</option></select>
     </label>
-    <div class="status" id="market-status">Loading current market assumptions…</div>
+    <label for="rate-mode">Customer shipping</label><select id="rate-mode"><option value="draft">Draft where saved, otherwise Etsy</option><option value="live">Current Etsy rates</option><option value="free">Assume free shipping</option></select><div class="status" id="market-status">Loading current market assumptions…</div>
   </div>
 
   <div class="kpis">
-    <div class="kpi"><span class="muted">Customer shipping</span><b>FREE</b></div>
+    <div class="kpi"><span class="muted">Customer shipping</span><b id="rate-kpi">—</b></div>
     <div class="kpi"><span class="muted">Shop sale</span><b id="sale-kpi">—</b></div>
     <div class="kpi"><span class="muted">Sensaria zone</span><b id="zone-kpi">—</b></div>
     <div class="kpi"><span class="muted">Planning tax</span><b id="tax-kpi">—</b></div>
@@ -152,6 +152,7 @@ function fillMarkets(config,selected){
 function render(data){
   fillMarkets(data.config,data.market?.key||'CA');
   const m=data.market||{};
+  document.getElementById('rate-kpi').textContent=moneyUsd(data.shipping?.usd||0);
   zoneKpi.textContent=m.zone||data.zone||'—';
   taxKpi.textContent=Number.isFinite(Number(m.planningTaxRate))?(Number(m.planningTaxRate)*100).toFixed(1)+'%':'—';
   fxKpi.textContent=String(data.config?.cadPerUsd||'1.39');
@@ -160,6 +161,7 @@ function render(data){
   saleCadHead.textContent=salePercent.toFixed(0)+'% Sale CAD';
   saleUsdHead.textContent=salePercent.toFixed(0)+'% Sale USD';
   marketStatus.innerHTML='<strong>'+String(m.label||'Selected market')+'</strong> · '+String(m.taxStatus||'tax status unavailable');
+  if(data.shipping)marketStatus.append(' · '+data.shipping.source+' · '+data.shipping.profile);
   taxNote.textContent=m.taxNote||'No planning-tax note is available for this destination.';
 
   rows.innerHTML=(data.rows||[]).map(x=>{
@@ -464,16 +466,24 @@ tplA.addEventListener('click',async()=>{
  }
 });
 
+const rateMode=document.getElementById('rate-mode');
+rateMode.addEventListener('change',load);
+let serial=0;
 async function load(){
+  const current=++serial;
+  document.getElementById('rate-kpi').textContent='…';
   rows.innerHTML='<tr><td colspan="17">Loading…</td></tr>';
 
   try{
-    const r=await fetch('/api/pricing?market='+encodeURIComponent(market.value||'CA'),{cache:'no-store'});
+    const r=await fetch('/api/pricing?market='+encodeURIComponent(market.value||'CA')+'&rates='+rateMode.value,{cache:'no-store'});
     const d=await r.json();
     if(!r.ok)throw new Error(d.error||'Pricing failed');
-    render(d);
+    if(current===serial)render(d);
   }catch(error){
-    rows.innerHTML='<tr><td colspan="17" class="bad">'+String(error.message||error)+'</td></tr>';
+    if(current!==serial)return;
+    document.getElementById('rate-kpi').textContent='—';
+    marketStatus.textContent=error.message;
+    rows.innerHTML='<tr><td colspan="17" class="bad">Choose another shipping scenario or reload.</td></tr>';
   }
 }
 

@@ -96,6 +96,7 @@ import {
  reserveConverterArtworkRevision,reserveConverterArtworkRegeneration,startConverterArtworkCrop,getConverterArtworkRevisionStatus,getConverterArtworkRevisionStatuses,
  assertConverterArtworkReady,activateConverterArtworkRevision,reserveOwnCrops,verifyOwnCrops
 } from './converter-artwork-revision.mjs';
+import { rateManager, compareWithRate, pricedWithRate } from './shipping-rates.mjs';
 import { renderShippingProfilePage } from './shipping-profile-page.mjs';
 import {renderInternationalShippingPage} from './international-shipping-page.mjs';
 import {internationalShippingPreview,listingWorstCaseShippingPreview} from './international-shipping-planner.mjs';
@@ -242,6 +243,11 @@ const products = JSON.parse(readFileSync(new URL('../config/products.json', impo
 const sizeMatrix = JSON.parse(readFileSync(new URL('../config/size-matrix.json', import.meta.url), 'utf8'));
 const listingDefaults = JSON.parse(readFileSync(new URL('../config/listing-defaults.json', import.meta.url), 'utf8'));
 const shippingProfileDefaults = JSON.parse(readFileSync(new URL('../config/etsy-shipping-profile.json', import.meta.url), 'utf8'));
+const shippingRates=rateManager({
+  defaults:shippingProfileDefaults,sessionFor:getEtsySession,profiles:getShopShippingProfiles,
+  get:getJsonObject,put:putJsonObject,missing:isMissingR2Object,create:createShopShippingProfile,
+  add:createShopShippingProfileDestination,update:updateShopShippingProfileDestination,remove:deleteShopShippingProfile
+});
 const mappingCount = Object.keys(products).length;
 const mappedSizeCount = Object.values(sizeMatrix).filter((item) => item.fineArtPrint || item.canvas || item.framedCanvas).length;
 const unresolvedSizes = Object.entries(sizeMatrix)
@@ -4580,197 +4586,18 @@ const server = http.createServer(async (req, res) => {
     return sendHtml(res, 200, renderShippingProfilePage());
   }
 
-  if (req.method === 'GET' && url.pathname === '/api/shipping-profile') {
+  if (url.pathname === '/api/shipping-profile' && ['GET','POST'].includes(req.method)) {
     if (!requireAdminApi(req, res)) return;
     try {
-      const session = await getEtsySession({ forceRefresh: true });
-      const profilesResponse = await getShopShippingProfiles({
-        shopId: session.shop.shop_id,
-        keystring: session.keystring,
-        sharedSecret: session.sharedSecret,
-        accessToken: session.accessToken
-      });
-      const profiles = profilesResponse.results || profilesResponse || [];
-      const managedProfile = profiles.find((profile) =>
-        String(profile?.title || '').trim() === String(shippingProfileDefaults.title || '').trim()
-      ) || null;
-
-      return sendJson(res, 200, {
-        ok: true,
-        scopes: session.scope || '',
-        defaults: shippingProfileDefaults,
-        shopPostalCode: managedProfile?.origin_postal_code || '',
-        managedProfile
-      });
-    } catch (error) {
-      return sendJson(res, 500, { ok: false, error: error?.message || String(error) });
-    }
-  }
-
-  if (req.method === 'POST' && url.pathname === '/api/shipping-profile') {
-    if (!requireAdminApi(req, res)) return;
-    let createdProfileId = null;
-    try {
-      const session = await getEtsySession({ forceRefresh: true });
-      const scopes = new Set(String(session.scope || '').split(/\s+/).filter(Boolean));
-      if (!scopes.has('shops_w')) {
-        return sendJson(res, 403, {
-          ok: false,
-          needsReauthorization: true,
-          error: 'Reconnect Etsy to grant shops_w before creating a shipping profile.'
-        });
+      if(req.method==='GET'){
+        return sendJson(res,200,{ok:true,...await shippingRates.load(url.searchParams.get('profile'))});
       }
-
-      const body = await readJsonBody(req);
-      const originPostalCode = String(body.origin_postal_code || '').trim();
-      if (!originPostalCode) {
-        return sendJson(res, 400, { ok: false, error: 'Origin postal code is required.' });
+      if(crossSitePost(req) || !String(req.headers['content-type']||'').startsWith('application/json')){
+        return sendJson(res,403,{ok:false,error:'Use the shipping editor on this site.'});
       }
-
-      const allowed = new Map(
-        (shippingProfileDefaults.destinations || []).map((destination) => [
-          String(destination.countryIso || '').toUpperCase(),
-          destination
-        ])
-      );
-      const requested = Array.from(new Set(
-        (Array.isArray(body.destinations) ? body.destinations : [])
-          .map((value) => String(value || '').trim().toUpperCase())
-          .filter((value) => allowed.has(value))
-      ));
-      if (!requested.length) {
-        return sendJson(res, 400, { ok: false, error: 'Select at least one supported destination.' });
-      }
-      if (!requested.includes('CA')) requested.unshift('CA');
-
-      const profileTitle = String(shippingProfileDefaults.title || 'Silvia Sensaria Free Shipping').trim();
-      const shopArgs = {
-        shopId: session.shop.shop_id,
-        keystring: session.keystring,
-        sharedSecret: session.sharedSecret,
-        accessToken: session.accessToken
-      };
-
-      const profilesResponse = await getShopShippingProfiles(shopArgs);
-      const profiles = profilesResponse.results || profilesResponse || [];
-      const existing = profiles.find((profile) => String(profile?.title || '').trim() === profileTitle);
-
-      const domestic = shippingProfileDefaults.domesticDelivery || { minDays: 2, maxDays: 6 };
-      const international = shippingProfileDefaults.internationalDelivery || { minDays: 2, maxDays: 6 };
-
-      if (existing) {
-        const currentDestinations = Array.isArray(existing.shipping_profile_destinations)
-          ? existing.shipping_profile_destinations
-          : [];
-        const byCountry = new Map(
-          currentDestinations
-            .filter((item) => item?.destination_country_iso)
-            .map((item) => [String(item.destination_country_iso).toUpperCase(), item])
-        );
-
-        const updatedDestinations = [];
-        const createdDestinations = [];
-        for (const countryIso of requested) {
-          const timing = countryIso === 'CA' ? domestic : international;
-          const current = byCountry.get(countryIso);
-          if (current?.shipping_profile_destination_id) {
-            await updateShopShippingProfileDestination({
-              ...shopArgs,
-              shippingProfileId: existing.shipping_profile_id,
-              shippingProfileDestinationId: current.shipping_profile_destination_id,
-              primaryCost: shippingProfileDefaults.primaryCost ?? 0,
-              secondaryCost: shippingProfileDefaults.secondaryCost ?? 0,
-              minDeliveryDays: timing.minDays,
-              maxDeliveryDays: timing.maxDays
-            });
-            updatedDestinations.push(countryIso);
-          } else {
-            await createShopShippingProfileDestination({
-              ...shopArgs,
-              shippingProfileId: existing.shipping_profile_id,
-              destinationCountryIso: countryIso,
-              primaryCost: shippingProfileDefaults.primaryCost ?? 0,
-              secondaryCost: shippingProfileDefaults.secondaryCost ?? 0,
-              minDeliveryDays: timing.minDays,
-              maxDeliveryDays: timing.maxDays
-            });
-            createdDestinations.push(countryIso);
-          }
-        }
-
-        return sendJson(res, 200, {
-          ok: true,
-          updatedExisting: true,
-          shippingProfileId: existing.shipping_profile_id,
-          destinationCount: requested.length,
-          updatedDestinations,
-          createdDestinations,
-          minDeliveryDays: 2,
-          maxDeliveryDays: 6,
-          profile: existing
-        });
-      }
-      const firstIso = requested[0];
-      const firstTiming = firstIso === 'CA' ? domestic : international;
-
-      const profile = await createShopShippingProfile({
-        ...shopArgs,
-        title: profileTitle,
-        originCountryIso: shippingProfileDefaults.originCountryIso || 'CA',
-        destinationCountryIso: firstIso,
-        primaryCost: shippingProfileDefaults.primaryCost ?? 0,
-        secondaryCost: shippingProfileDefaults.secondaryCost ?? 0,
-        originPostalCode,
-        minDeliveryDays: firstTiming.minDays,
-        maxDeliveryDays: firstTiming.maxDays
-      });
-      createdProfileId = profile.shipping_profile_id;
-
-      const createdDestinations = [firstIso];
-      for (const countryIso of requested.slice(1)) {
-        const timing = countryIso === 'CA' ? domestic : international;
-        await createShopShippingProfileDestination({
-          ...shopArgs,
-          shippingProfileId: createdProfileId,
-          destinationCountryIso: countryIso,
-          primaryCost: shippingProfileDefaults.primaryCost ?? 0,
-          secondaryCost: shippingProfileDefaults.secondaryCost ?? 0,
-          minDeliveryDays: timing.minDays,
-          maxDeliveryDays: timing.maxDays
-        });
-        createdDestinations.push(countryIso);
-      }
-
-      return sendJson(res, 201, {
-        ok: true,
-        shippingProfileId: createdProfileId,
-        title: profileTitle,
-        destinationCount: createdDestinations.length,
-        destinations: createdDestinations,
-        profile
-      });
-    } catch (error) {
-      let rollbackError = null;
-      if (createdProfileId) {
-        try {
-          const session = await getEtsySession();
-          await deleteShopShippingProfile({
-            shopId: session.shop.shop_id,
-            shippingProfileId: createdProfileId,
-            keystring: session.keystring,
-            sharedSecret: session.sharedSecret,
-            accessToken: session.accessToken
-          });
-        } catch (rollback) {
-          rollbackError = rollback?.message || String(rollback);
-        }
-      }
-      return sendJson(res, 500, {
-        ok: false,
-        error: error?.message || String(error),
-        rolledBack: Boolean(createdProfileId && !rollbackError),
-        rollbackError
-      });
+      return sendJson(res,200,{ok:true,...await shippingRates.action(await readJsonBody(req))});
+    } catch(error) {
+      return sendJson(res,400,{ok:false,error:error.message || String(error)});
     }
   }
 
@@ -5490,11 +5317,15 @@ const server = http.createServer(async (req, res) => {
       const marketKey = String(url.searchParams.get('market') || '').trim();
       if (marketKey) {
         const priced = pricingCatalogForMarket(marketKey);
+        const mode=url.searchParams.get('rates');
+        const shipping=['draft','live'].includes(mode)
+          ? await shippingRates.scenario(priced.market.country || marketKey,mode) : null;
         return sendJson(res, 200, {
           ok: true,
           market: priced.market,
           zone: priced.market.zone,
-          rows: priced.rows,
+          shipping,
+          rows: shipping ? pricedWithRate(priced.rows,shipping) : priced.rows,
           config: publicShippingPricingConfig()
         });
       }
@@ -5837,6 +5668,15 @@ const server = http.createServer(async (req, res) => {
     if(!requireAdminApi(req,res))return;
     const job=getSupplierComparisonJob(supplierJobStatus[1]);
     if(!job)return sendJson(res,404,{ok:false,error:'Supplier scan is no longer available. Start this country again.'});
+    const mode=url.searchParams.get('rates');
+    if(job.status==='completed' && ['draft','live'].includes(mode)){
+      try{
+        const shipping=await shippingRates.scenario(job.result.rows[0].countryCode,mode);
+        return sendJson(res,200,{ok:true,...job,result:compareWithRate(job.result,shipping)});
+      }catch(error){
+        return sendJson(res,200,{ok:true,status:'failed',error:'Shipping rates unavailable. '+error.message});
+      }
+    }
     return sendJson(res,200,{ok:true,...job});
   }
 
