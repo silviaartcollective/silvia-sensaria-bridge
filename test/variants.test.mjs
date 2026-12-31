@@ -11,6 +11,8 @@ import {
   buildOwnSilviaInventory
 } from '../src/variants.mjs';
 
+import { referenceRetailForSize } from '../src/custom-size-profit.mjs';
+
 const catalog = {
   'P|8x10|NONE': { friendlySku: '42010000001', costUsd: 14.78 },
   'P|11x14|NONE': { friendlySku: '42010000006', costUsd: 14.27 },
@@ -90,7 +92,7 @@ test('24x36 canvas uses the approved Silvia CAD-equivalent USD retail price', ()
     item.property_values?.[1]?.values?.[0] === 'Canvas'
   );
   assert.ok(product);
-  assert.equal(product.offerings[0].price, 194.21);
+  assert.equal(product.offerings[0].price, 207.16);
 });
 
 test('framed canvas colours share one exact converted USD customer price per size', () => {
@@ -107,8 +109,8 @@ test('framed canvas colours share one exact converted USD customer price per siz
     item.property_values?.[0]?.values?.[0] === '30x40 cm / 12x16″' &&
     item.property_values?.[1]?.values?.[0] === 'Framed Canvas - Matte Black'
   );
-  assert.equal(natural.offerings[0].price, 136.65);
-  assert.equal(black.offerings[0].price, 136.65);
+  assert.equal(natural.offerings[0].price, 145.76);
+  assert.equal(black.offerings[0].price, 145.76);
 });
 
 test('after Silvia\'s 25% sale, posters show Japandi\'s prices (the old Gelato listings), squares and panoramics by area', () => {
@@ -120,4 +122,25 @@ test('after Silvia\'s 25% sale, posters show Japandi\'s prices (the old Gelato l
     ['5x5', '8x8', '10x10', '12x12', '16x16', '18x18', '20x20', '24x24', '30x30'], ['8x16', '10x20', '12x36', '20x40', '24x48']])
     for (let i = 1; i < sequence.length; i++) assert.ok(shown(sequence[i]) > shown(sequence[i - 1]), sequence[i]);
   assert.ok(shown('16x16') < shown('16x20'));
+});
+
+test('canvas sale prices match Japandi in both currencies, including custom-size references', () => {
+  // Japandi after 20% off. Exercise each layout and a CAD/USD rounding boundary.
+  for (const [format, size, usd, cad] of [
+    ['C', '8x8', 63.28, 87.96], ['C', '12x16', 80.54, 111.96],
+    ['C', '40x60', 385.58, 535.96], ['FC', '12x16', 109.32, 151.96],
+    ['FC', '30x60', 517.96, 719.96], ['FC', '40x60', 460.40, 639.96]
+  ]) {
+    const regularUsd = SILVIA_RETAIL_PRICE_LADDER_USD[format][size];
+    const regularCad = SILVIA_RETAIL_PRICE_LADDER_CAD[format][size];
+    const sale = price => Number((price * (1 - SILVIA_SALE_DISCOUNT_PERCENT / 100)).toFixed(2));
+    assert.equal(sale(regularUsd), usd, format + size);
+    assert.equal(sale(regularCad), cad, format + size);
+    const quote = referenceRetailForSize({
+      productCode: format, size, ladderCad: SILVIA_RETAIL_PRICE_LADDER_CAD,
+      ladderUsd: SILVIA_RETAIL_PRICE_LADDER_USD
+    });
+    assert.equal(quote.regularUsd, regularUsd);
+    assert.equal(quote.regularCad, regularCad);
+  }
 });

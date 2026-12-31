@@ -76,15 +76,15 @@ export const SILVIA_STYLES = [
 ];
 
 // Only Poster, Canvas and Framed Canvas are used for this Etsy shop.
-// Silvia's approved regular retail ladder is maintained in CAD and converted
-// to Etsy USD at the planning rate 1 USD = 1.39 CAD. Etsy applies the whole-shop
-// 25% promotion separately, so the inventory payload keeps regular/base USD prices.
+// Etsy applies the shop promotion separately. Inventory carries regular USD prices.
 export const SILVIA_REFERENCE_CAD_PER_USD = 1.39;
 // Poster listings are sold by Etsy in USD and then shown to Canadian buyers in CAD.
 // Calibrated from the current Etsy display shown on 2026-10-06 (~CA$1.486 per US$1).
 export const SILVIA_POSTER_ETSY_CAD_PER_USD = 1.486;
 export const SILVIA_SALE_DISCOUNT_PERCENT = 25;
-export const SILVIA_RETAIL_PRICE_LADDER_CAD = {
+// Posters already include Silvia's adjustment. C and FC use Japandi's
+// regular CAD prices as the reference before applying either sale.
+const referenceCad = {
   P: {
     '8x16': 58.07,
     '10x20': 60.67,
@@ -195,14 +195,27 @@ function cadRetailToUsd(value, format) {
   return Number((Number(value) / rate).toFixed(2));
 }
 
-export const SILVIA_RETAIL_PRICE_LADDER_USD = Object.fromEntries(
-  Object.entries(SILVIA_RETAIL_PRICE_LADDER_CAD).map(([format, ladder]) => [
+// Match the buyer's rounded sale price. Do this in each currency after
+// conversion, since converting an adjusted CAD price can lose a USD cent.
+function regularPrice(reference, format) {
+  if (format === 'P') return reference;
+  const japandiDiscountPercent = 20;
+  const cents = Math.round(reference * 100);
+  const saleCents = Math.round(cents * (100 - japandiDiscountPercent) / 100);
+  return Math.round(saleCents * 100 / (100 - SILVIA_SALE_DISCOUNT_PERCENT)) / 100;
+}
+
+function retailLadder(convert) {
+  return Object.fromEntries(Object.entries(referenceCad).map(([format, sizes]) => [
     format,
-    Object.fromEntries(
-      Object.entries(ladder).map(([size, cadPrice]) => [size, cadRetailToUsd(cadPrice, format)])
-    )
-  ])
-);
+    Object.fromEntries(Object.entries(sizes).map(([size, cad]) => [
+      size, regularPrice(convert(cad, format), format)
+    ]))
+  ]));
+}
+
+export const SILVIA_RETAIL_PRICE_LADDER_CAD = retailLadder(cad => cad);
+export const SILVIA_RETAIL_PRICE_LADDER_USD = retailLadder(cadRetailToUsd);
 
 function firstValue(property) {
   return String(property?.values?.[0] ?? '').trim();

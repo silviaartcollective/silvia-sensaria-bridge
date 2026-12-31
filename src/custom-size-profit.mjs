@@ -26,7 +26,7 @@ function areaForSize(size) {
 // sizes is interpolated from the SHOP'S approved CAD price ladder, not invented
 // from a minimum-margin formula. We do not extrapolate beyond the ladder.
 export function referenceRetailForSize({
-  productCode, size, ladderCad = {}, cadPerUsd = 1.39, posterCadPerUsd
+  productCode, size, ladderCad = {}, ladderUsd = {}, cadPerUsd = 1.39, posterCadPerUsd
 } = {}) {
   const ladder = ladderCad?.[productCode] || {};
   const rate = productCode === 'P' && posterCadPerUsd
@@ -34,7 +34,8 @@ export function referenceRetailForSize({
   if (!(rate > 0)) return null;
   const direct = validMoney(ladder[size]);
   if (direct != null && direct > 0) {
-    return { regularUsd: round(direct / rate), regularCad: direct, source: 'existing-shop-size' };
+    const regularUsd = validMoney(ladderUsd?.[productCode]?.[size]) ?? round(direct / rate);
+    return { regularUsd, regularCad: direct, source: 'existing-shop-size' };
   }
   const targetArea = areaForSize(size);
   if (targetArea === null) return null;

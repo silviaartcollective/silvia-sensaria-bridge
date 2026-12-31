@@ -16,6 +16,7 @@ import {
 import {
   SILVIA_SALE_DISCOUNT_PERCENT,
   SILVIA_RETAIL_PRICE_LADDER_CAD,
+  SILVIA_RETAIL_PRICE_LADDER_USD,
   SILVIA_REFERENCE_CAD_PER_USD,
   SILVIA_POSTER_ETSY_CAD_PER_USD
 } from './variants.mjs';
@@ -410,6 +411,7 @@ function priceFloor(adjustedSupplierUsd, quotedSupplierUsd, policy, productCode,
     productCode,
     size,
     ladderCad: SILVIA_RETAIL_PRICE_LADDER_CAD,
+    ladderUsd: SILVIA_RETAIL_PRICE_LADDER_USD,
     cadPerUsd: SILVIA_REFERENCE_CAD_PER_USD,
     posterCadPerUsd: SILVIA_POSTER_ETSY_CAD_PER_USD
   });
