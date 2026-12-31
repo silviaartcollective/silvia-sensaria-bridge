@@ -64,6 +64,8 @@ function pumpThumbs(){
         pumpThumbs();});
   }
 }
+// Why the app stopped: the first sentence of the routing message, kept short.
+function reviewReason(message){const first=text(message).split(/(?<=[.!?])\s/)[0].replace(/\s*Review( this order)? manually\.?$/i,'').trim();return first.length>140?first.slice(0,137)+'…':first;}
 function renderOrders(){
   const list=$('list');list.replaceChildren();
   const matching=pickOrders();
@@ -84,7 +86,7 @@ function renderOrders(){
       : o.status==='awaiting_supplier_approval'
       ? ' · Recommended: '+(o.supplier||'Available')
       : o.status==='approved_for_manual_order'?' · Approved for manual order'
-      : o.automaticRouting?.status==='manual_review'?' · Needs manual review'+((o.items||[]).length>1?' (more than one item)':'')
+      : o.automaticRouting?.status==='manual_review'?' · Needs manual review'+(o.automaticRouting.message?': '+reviewReason(o.automaticRouting.message):'')
       : o.automaticRouting?.status==='retry'?' · Supplier retry pending'
       : candidate(o)?' · Custom candidate':' · Auto-checking supplier';
     status.textContent=(o.shipped?'Shipped / completed':'Order received')+progress;
