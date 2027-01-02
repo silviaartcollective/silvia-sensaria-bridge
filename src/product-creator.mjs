@@ -175,7 +175,7 @@ input:focus,textarea:focus,select:focus{outline:2px solid #cfd9cf;border-color:#
         <label>SEO tags <span class="hint">13 comma-separated Etsy tags</span><input id="tags" placeholder="silvia wall art, neutral wall art, ..."></label>
         <div class="status ok">
           <strong>Variants are automatic and owned by this app.</strong><br>
-          Etsy uses <strong>Size</strong> first and <strong>Product - Style</strong> second. Product names are Matte Paper Poster, Canvas, and Framed Canvas by frame finish. Pricing uses the approved Silvia regular CAD ladder converted to USD at 1 USD = 1.39 CAD. The whole shop's 25% Etsy sale is applied separately, and each valid variant gets a new SAC SKU. No previous Etsy listing is used as the variant template.
+          Etsy uses <strong>Size</strong> first and <strong>Product - Style</strong> second. Product names are Fine Art Print – Matte Paper, Canvas, and Framed Canvas by frame finish. Pricing uses the approved Silvia regular CAD ladder converted to USD at 1 USD = 1.39 CAD. The whole shop's 25% Etsy sale is applied separately, and each valid variant gets a new SAC SKU. No previous Etsy listing is used as the variant template.
         </div>
         <div class="status" id="template-status" style="display:none"></div>
         <div class="twocol">
@@ -238,7 +238,7 @@ input:focus,textarea:focus,select:focus{outline:2px solid #cfd9cf;border-color:#
       <div class="creator-planned-inner">
       <h2>Planned products</h2>
       <p class="section-sub">The creator will use the Sensaria-connected catalog.</p>
-      <div class="chips"><span class="chip">Matte Paper Poster</span><span class="chip">Canvas</span><span class="chip">Framed Canvas</span><span class="chip">40×60 Canvas</span></div>
+      <div class="chips"><span class="chip">Fine Art Print – Matte Paper</span><span class="chip">Canvas</span><span class="chip">Framed Canvas</span><span class="chip">40×60 Canvas</span></div>
       <div class="status" style="margin-top:16px">
         Fixed listing defaults from your automation: Wall Decor, Paper + Archival paper + Canvas + Wood, Art deco, Housewarming, Bathroom + Bedroom + Entryway + Kitchen & dining + Living room, Made to order 5–7 days, AI generator, Automatic renewal.
       </div>

@@ -40,7 +40,7 @@ export function inferOrder(receipt) {
   } : null;
   const type = /framed\s*canvas|float(?:ing)?\s*frame/i.test(text) ? 'FC'
     : /canvas/i.test(text) ? 'C'
-    : /poster|paper\s*print/i.test(text) ? 'P' : '';
+    : /poster|paper\s*print|fine art print [–-] matte paper/i.test(text) ? 'P' : '';
   const custom = /\bcustom\b|\bprivate\s*(?:order|listing|print)\b|\bbespoke\b|\bmade\s+to\s+size\b/i.test(text);
   const privateFlag = items.some(t => t?.is_private === true || t?.listing?.is_private === true);
   return { size, productCode: type, categoryHint: custom || privateFlag ? 'possible_custom' : 'needs_review',

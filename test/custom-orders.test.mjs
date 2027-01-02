@@ -106,3 +106,10 @@ test('custom inbox can distinguish normal listings from custom private items', (
   assert.equal(custom.inference.categoryHint, 'possible_custom');
   assert.equal(custom.shipped, false);
 });
+
+test('paper orders retain their product code under both Etsy dropdown names', () => {
+  for (const formatted_value of ['Matte Paper Poster', 'Fine Art Print – Matte Paper']) {
+    const order = receipt({transactions: [{variations: [{formatted_value}]}]});
+    assert.equal(inferOrder(order).productCode, 'P');
+  }
+});

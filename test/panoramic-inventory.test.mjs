@@ -115,7 +115,7 @@ test('mixed 2:1 and 3:1 panoramic sizes appear in ascending first-dimension orde
   .map(product=>product.property_values[0].values[0].match(/\/\s*(\d+x\d+)″/)[1]);
  assert.deepEqual(displayed,expected,'Etsy should show smaller panoramic sizes before larger ones');
  const posters=products.filter(product=>
-  product.offerings[0].is_enabled&&product.property_values[1].values[0]==='Matte Paper Poster'
+  product.offerings[0].is_enabled&&product.property_values[1].values[0]==='Fine Art Print – Matte Paper'
  ).map(product=>product.property_values[0].values[0].match(/\/\s*(\d+x\d+)″/)[1]);
  // Low minimum prices on these five sizes are genuine enabled poster prices.
  assert.deepEqual(posters,['8x16','10x20','12x36','20x40','24x48']);

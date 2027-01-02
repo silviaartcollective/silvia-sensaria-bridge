@@ -21,6 +21,7 @@ import { previewPrintShrimpOrder, submitPrintShrimpOrder, verifyPrintShrimpSubmi
 import { renderPrivacyPage, renderTermsPage } from './legal-pages.mjs';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import {renamePaper} from './paper-label.mjs';
 import {planLandscapeLabels,sameLabelInventory} from './landscape-labels.mjs';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -161,6 +162,7 @@ import {
   artworkContentType, findStagedMaster } from './artwork-storage.mjs';
 import {
   buildOwnSilviaInventory,
+  SILVIA_STYLES,
   productKeyFromVariationValues,
   normalizeSize,
   retailPriceForProductKey,
@@ -6348,7 +6350,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res,200,{ok:true,...page,count:page.listings.length});
     }catch(error){return sendJson(res,502,{ok:false,error:String(error.message||error)});}
   }
-  const masterRoute=url.pathname.match(/^\/api\/master-listings\/([1-9]\d{0,19})(?:\/(details|inventory|options|add-size|landscape-labels|redo|redo-mockups|redo-apply))?$/);
+  const masterRoute=url.pathname.match(/^\/api\/master-listings\/([1-9]\d{0,19})(?:\/(details|inventory|options|add-size|landscape-labels|paper-label|redo|redo-mockups|redo-apply))?$/);
   if(masterRoute&&(req.method==='GET'||req.method==='POST')){
     if(!requireAdminApi(req,res))return;
     const id=Number(masterRoute[1]),action=masterRoute[2]||'';
@@ -6362,7 +6364,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res,415,{ok:false,error:'JSON is required.'});
     }
     try{
-      const session=await getEtsySession({forceRefresh:req.method==='POST'&&action!=='landscape-labels'});
+      const session=await getEtsySession({forceRefresh:req.method==='POST'&&action!=='landscape-labels'&&action!=='paper-label'});
       const scopes=new Set(String(session.scope||'').split(/\s+/));
       if(!scopes.has('listings_r')||(req.method==='POST'&&!scopes.has('listings_w')))
         return sendJson(res,403,{ok:false,error:'Etsy listings_r and listings_w permissions are required for editing.'});
@@ -6465,6 +6467,16 @@ const server = http.createServer(async (req, res) => {
           if(section)Object.assign(plan.seo,{sectionId:String(section.shop_section_id),sectionName:section.title,sectionUrl:sectionUrl(session.shop.shop_name||'',section.shop_section_id)});
           const {run}=redoRunner().start(id,{artworkId:art.artworkId,orientation:art.layout,plan});
           return sendJson(res,202,{ok:true,run});
+        }
+        if(action==='paper-label'){
+          if(Number(fresh.listing_id)!==id)throw Error('Unexpected listing ID.');
+          const result=await converterListingLock(id,()=>renamePaper({
+            listing:fresh,shop:session.shop,input,
+            read:()=>getListingInventory({listingId:id,...credentials}),
+            backup:(key,inventory)=>putJsonObject(key,inventory),
+            save:inventory=>updateListingInventory({listingId:id,inventory,...credentials})
+          }));
+          return sendJson(res,200,{ok:true,...result});
         }
         if(action==='landscape-labels'){
           if(!['active','draft'].includes(fresh.state)||fresh.type==='download'||fresh.is_private)
@@ -7366,7 +7378,7 @@ const server = http.createServer(async (req, res) => {
         variantCatalog: {
           ownedByApp: true,
           pricingLogic: 'Silvia approved regular CAD ladder converted to USD at 1 USD = 1.39 CAD; 20% Etsy shop sale applied separately',
-          productStyles: ['Matte Paper Poster','Canvas','Framed Canvas - Natural Oak','Framed Canvas - Dark Walnut','Framed Canvas - Matte Black','Framed Canvas - White']
+          productStyles: SILVIA_STYLES.map(style=>style.label)
         },
         // Listings → Templates: the Product Creator fills the form from these.
         listingTemplates: (await loadListingTemplates().catch(() => ({ orientations: {} }))).orientations,
