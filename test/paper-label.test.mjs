@@ -58,3 +58,10 @@ test('No write until confirmed and backed up. Verify the actual result',async()=
  inv=legacy('portrait');
  await assert.rejects(renamePaper({...ops,input,save:async()=>{}}),/different inventory/);
 });
+test('Read Etsy listing_type, excluding digital, private and cross-shop listings',async()=>{
+ const listing={listing_id:7,shop_id:2,state:'active',listing_type:'physical'};
+ const ops={shop:{shop_name:'SilviaArtCollective',shop_id:2},input:{preview:true},read:async()=>legacy('portrait')};
+ assert.equal((await renamePaper({...ops,listing})).printed,12);
+ for(const patch of [{listing_type:'download',type:'physical'},{listing_type:'both'},{is_digital:true},{type:'download'},{is_private:true},{shop_id:3},{listing_type:null}])
+   await assert.rejects(renamePaper({...ops,listing:{...listing,...patch}}));
+});

@@ -23,7 +23,7 @@ export function paperLabelPlan(id, inventory) {
         style?.values?.length !== 1 || product.offerings?.length !== 1 ||
         offering.is_deleted || typeof offering.is_enabled !== 'boolean' ||
         !Number.isInteger(offering.quantity) || offering.quantity < 0)
-      throw Error('Nonstandard inventory. Review manually.');
+      throw Error('Nonstandard inventory. Review properties: '+props?.map(v=>v.property_name).join(', '));
     const price = offering.price;
     const usd = typeof price === 'number' ? price : price?.amount / price?.divisor;
     if (!(usd > 0) || !Number.isFinite(usd) || Math.abs(usd-Number(usd.toFixed(2))) > 1e-8 ||
@@ -31,7 +31,7 @@ export function paperLabelPlan(id, inventory) {
       throw Error('Unsupported price. No update.');
     const name = style.values[0];
     const isPaper = name === oldLabel;
-    if (!isPaper && !SILVIA_STYLES.some(s=>s.label === name)) throw Error('Unexpected product style.');
+    if (!isPaper && !SILVIA_STYLES.some(s=>s.label === name)) throw Error('Unexpected product style: '+name);
     if (name === newLabel) renamed++;
     const key = productKeyFromVariationValues(size.values[0], name);
     if (!key || combinations.has(key)) throw Error('Unrecognized or duplicate combination.');
@@ -54,9 +54,13 @@ export function paperLabelPlan(id, inventory) {
 
 export async function renamePaper({listing,shop,input,read,backup,save}) {
   const id = listing.listing_id;
-  if (!id || shop.shop_name !== 'SilviaArtCollective' || +listing.shop_id !== +shop.shop_id ||
-      listing.state !== 'active' || listing.type !== 'physical' || listing.is_private)
-    throw Error('Only active public physical Silvia listings are eligible.');
+  if (!id || String(shop.shop_name).toLowerCase() !== 'silviaartcollective' || +listing.shop_id !== +shop.shop_id)
+    throw Error('Listing does not belong to the connected Silvia shop.');
+  if (listing.state !== 'active' || listing.is_private)
+    throw Error('Only public active listings are eligible.');
+  const type = listing.listing_type || listing.type;
+  if (type !== 'physical' || listing.is_digital || ['download','both'].includes(listing.type))
+    throw Error('Physical listing required. Etsy reported '+(type || 'no type')+'.');
   const original = await read();
   const plan = paperLabelPlan(id,original);
   if (input.preview === true) return {changes:plan.changes,printed:plan.printed,
