@@ -28,8 +28,8 @@ test('uses buyer-friendly metric + inch size labels', () => {
   assert.equal(SILVIA_SIZE_LABELS['40x60'], '100x150 cm / 40x60″');
 });
 
-test('uses Matte Paper Poster product style name', () => {
-  assert.equal(SILVIA_STYLES[0].label, 'Matte Paper Poster');
+test('uses Fine Art Print – Matte Paper product style name', () => {
+  assert.equal(SILVIA_STYLES[0].label, 'Fine Art Print – Matte Paper');
 });
 
 test('keeps the approved planning rate, poster Etsy conversion and 25% shop sale explicit', () => {
@@ -48,7 +48,7 @@ test('includes mapped 8x10 poster with exact converted USD retail price', () => 
 
   const eightByTen = inventory.products.find((product) =>
     product.property_values?.[0]?.values?.[0] === '20x25 cm / 8x10″' &&
-    product.property_values?.[1]?.values?.[0] === 'Matte Paper Poster'
+    product.property_values?.[1]?.values?.[0] === 'Fine Art Print – Matte Paper'
   );
 
   assert.ok(eightByTen);

@@ -796,6 +796,94 @@ el('tpl-save').addEventListener('click',async()=>{
  finally{btn.disabled=false;}
 });
 
+// Rename the paper option without applying a price or template sync.
+function paperTool() {
+ const scan=el('pp-scan'), save=el('pp-save'), stop=el('pp-stop'), select=el('pp-select');
+ if(!scan)return;
+ const results=el('pp-results'), status=el('pp-status');
+ let rows=[],busy=false,stopped=false;
+ const selected=()=>rows.filter(r=>r.box.checked&&!r.box.disabled);
+ function controls(){
+  const count=selected().length, ready=rows.filter(r=>!r.box.disabled).length;
+  save.disabled=busy||!count;
+  save.textContent='Rename selected ('+count+')';
+  select.disabled=busy||!ready;
+  select.textContent=count&&count===ready?'Clear selection':'Select all ready';
+  scan.disabled=busy;
+  stop.disabled=!busy;
+ }
+ const post=(id,body)=>request('/api/master-listings/'+id+'/paper-label',body);
+ stop.onclick=()=>{stopped=true;status.textContent='Finishing this listing…';};
+ select.onclick=()=>{
+  const check=rows.some(r=>!r.box.disabled&&!r.box.checked);
+  for(const {box} of rows)if(!box.disabled)box.checked=check;
+  controls();
+ };
+ scan.onclick=async()=>{
+  if(busy)return;
+  rows=[];busy=true;stopped=false;controls();results.replaceChildren();
+  status.textContent='Finding active listings…';
+  const items=new Map();
+  let checked=0,currentCount=0,errors=0;
+  try{
+   for(let offset=0;offset<=4900&&!stopped;offset+=100){
+    const page=await request('/api/master-listings?offset='+offset);
+    for(const item of page.listings)if(item.state==='active')items.set(item.listingId,item.title);
+    if(!page.hasMore)break;
+   }
+   for(const [id,title] of items){
+    if(stopped)break;
+    status.textContent='Checking '+(++checked)+' of '+items.size+' · '+rows.length+' ready';
+    const line=document.createElement('div');
+    line.style.cssText='padding:8px 0;border-bottom:1px solid #ddd';
+    try{
+     const plan=await post(id,{preview:true});
+     if(!plan.changes){currentCount++;continue;}
+     const label=document.createElement('label'), box=document.createElement('input'), info=document.createElement('div');
+     box.type='checkbox';box.style.width='auto';box.onchange=controls;
+     label.append(box,' #'+id+' · '+title);
+     info.textContent=plan.from+' → '+plan.to+' · '+plan.printed+' enabled paper sizes';
+     line.append(label,info);rows.push({id,box,info,fingerprint:plan.fingerprint});
+    }catch(e){
+     errors++;line.textContent='#'+id+' · '+e.message;
+     if(errors>=3&&errors===checked)stopped=true;
+    }
+    results.append(line);
+   }
+   status.textContent=(stopped?'Stopped. ':'')+checked+' checked · '+rows.length+' ready · '+currentCount+' unchanged · '+errors+' need review';
+  }catch(e){status.textContent=e.message;}
+  finally{busy=false;controls();}
+ };
+ save.onclick=async()=>{
+  const batch=selected();
+  if(busy||!batch.length||!confirm('Change only the paper dropdown label on '+batch.length+' active Etsy listings?'))return;
+  busy=true;stopped=false;controls();let done=0;
+  for(const row of rows)row.box.disabled=true;
+  try{
+   for(const row of batch){
+    if(stopped)break;
+    row.info.textContent='Saving and verifying…';
+    try{
+     const result=await post(row.id,{confirm:'RENAME PAPER ONLY',fingerprint:row.fingerprint});
+     if(!result.verified)throw Error('Preview again before saving.');
+     row.info.textContent='Verified on Etsy';row.box.checked=false;row.finished=true;done++;
+     status.textContent=done+' of '+batch.length+' verified on Etsy';
+    }catch(e){
+     row.finished=true;row.box.checked=false;row.info.textContent=e.message;
+     status.textContent='Stopped at #'+row.id+' · '+done+' verified · '+e.message;
+     return;
+    }
+   }
+   if(stopped)status.textContent='Stopped · '+done+' verified';
+  }finally{
+   for(const row of rows)row.box.disabled=!!row.finished;
+   busy=false;controls();
+  }
+ };
+ controls();
+}
+paperTool();
+
 // Preview one listing per request, so a large catalog can be stopped safely.
 
 let hsBusy=false,hsStop=false,hsRows=[];

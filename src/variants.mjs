@@ -67,7 +67,7 @@ export const SILVIA_SIZE_LABELS = {
 };
 
 export const SILVIA_STYLES = [
-  { code: 'P', frame: 'NONE', label: 'Matte Paper Poster' },
+  { code: 'P', frame: 'NONE', label: 'Fine Art Print – Matte Paper' },
   { code: 'C', frame: 'NONE', label: 'Canvas' },
   { code: 'FC', frame: 'NAT', label: 'Framed Canvas - Natural Oak' },
   { code: 'FC', frame: 'BRN', label: 'Framed Canvas - Dark Walnut' },
